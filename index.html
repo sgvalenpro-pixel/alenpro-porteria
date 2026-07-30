@@ -6,6 +6,8 @@
 <meta name="theme-color" content="#111111">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="APu Portería">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="logo.png">
 <title>APu Portería — ALEN+PRO</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -140,7 +142,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
 <div class="toast" id="toast"></div>
 
 <script>
-const SCRIPT_URL =  + SCRIPT_URL + ;
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbznJvrqQTWgsgcdrEqortfp8zjlTo_ufsY-xt1FR8n_WKVnfn6RjSg024RfVOXUQ-xTNw/exec';
 let porteroActivo = sessionStorage.getItem('portero_apu') || '';
 let modActual = 'home';
 
