@@ -88,7 +88,15 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
   .grid3{grid-template-columns:1fr 1fr}
   .mod-grid{grid-template-columns:repeat(3,1fr)}
 }
+
+/* HISTORIAL / TABLA */
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.hist-table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}
+.hist-table th{background:var(--negro);color:var(--amarillo);padding:8px 10px;text-align:left;position:sticky;top:0}
+.hist-table td{padding:6px 10px;border-bottom:1px solid var(--gris2)}
+.hist-table tr:nth-child(even) td{background:var(--gris)}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 </head>
 <body>
 <div class="app">
@@ -113,6 +121,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
     <button class="mod-btn" onclick="showMod('agua')">💧 Agua</button>
     <button class="mod-btn" onclick="showMod('funcionarios')">🏛 Func. Públicos</button>
     <button class="mod-btn" onclick="showMod('documentos')">🚗 Docs Vehículos</button>
+    <button class="mod-btn" onclick="showMod('historial')">📊 Historial y Exportar</button>
   </div>
 
   <div class="content" id="content">
@@ -141,10 +150,103 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
 
 <div class="toast" id="toast"></div>
 
-<script>
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxE5WNxuFyBSSRdCFiBwspdHFp-lM0Cvx4dEAENRZuKnQskFqSWgAuD_Nnpi3xX-q8hgQ/exec';
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, push, set, get } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBiHo_6dQMOKEMuGpDgOFNMxlFXGKCONDA",
+  authDomain: "alenpro-inventario.firebaseapp.com",
+  databaseURL: "https://alenpro-inventario-default-rtdb.firebaseio.com/",
+  projectId: "alenpro-inventario"
+};
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
 let porteroActivo = sessionStorage.getItem('portero_apu') || '';
 let modActual = 'home';
+
+// ─── MÓDULOS (config para Historial y Exportar) ───────────
+const MODULOS = [
+  {id:'cargue', nombre:'Cargue y Descargue', cols:[
+    ['fecha','Fecha'],['placa','Placa'],['nombre','Nombre Conductor'],['cedula','Cédula'],
+    ['dependencia','Dependencia'],['arl','ARL'],['celular','Celular'],
+    ['horaEntradaPlanta','H. Entrada Planta'],['horaSalidaPlanta','H. Salida Planta'],
+    ['horaEntradaBascula','H. Entrada Báscula'],['horaSalidaBascula','H. Salida Báscula'],
+    ['cargue','Cargue'],['descargue','Descargue'],
+    ['tiquete','Tiquete #'],['peso','Peso (kg)'],['contenedor','# Contenedor'],
+    ['origen','Origen'],['destino','Destino'],['observaciones','Observaciones'],
+    ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
+  ]},
+  {id:'visitantes', nombre:'Visitantes', cols:[
+    ['fecha','Fecha'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['nombre','Nombre'],['documento','# Documento'],['empresa','Empresa'],
+    ['vehiculo','Vehículo'],['placa','Placa'],['color','Color'],
+    ['autoriza','Autoriza'],['notas','Notas / Motivo'],
+    ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
+  ]},
+  {id:'personal', nombre:'Personal A+P', cols:[
+    ['fecha','Fecha'],['nombre','Nombre'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
+  ]},
+  {id:'braceros', nombre:'Braceros', cols:[
+    ['fecha','Fecha'],['nombre','Nombre'],['cedula','Cédula'],
+    ['arlInicio','ARL Inicio'],['arlFinal','ARL Final / Estado'],['turno','Turno'],
+    ['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
+  ]},
+  {id:'contratistas', nombre:'Contratistas', cols:[
+    ['fecha','Fecha'],['nombre','Nombre'],['cedula','Cédula'],['empresa','Empresa'],
+    ['arlInicio','ARL Inicio'],['arlFinal','ARL Estado'],['turno','Turno'],
+    ['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
+  ]},
+  {id:'minuta', nombre:'Minuta', cols:[
+    ['fecha','Fecha'],['hora','Hora'],['tipo','Tipo Novedad'],
+    ['observaciones','Observaciones'],['portero','Portero']
+  ]},
+  {id:'bienes', nombre:'Bienes y Llaves', cols:[
+    ['fecha','Fecha'],['horaEntrega','H. Entrega / Salida'],['horaDevolucion','H. Devolución / Entrada'],
+    ['nombre','Nombre Solicita'],['seccion','Sección / Cargo'],['autoriza','Autoriza'],
+    ['descripcion','Descripción'],['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
+  ]},
+  {id:'sinpesar', nombre:'Productos sin pesar', cols:[
+    ['fecha','Fecha'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['nombre','Nombre'],['documento','# Documento'],['placa','Placa'],
+    ['descripcion','Descripción'],['procedencia','Procedencia'],['destino','Destino'],
+    ['autoriza','Autoriza'],['recibeEntrega','Recibe o Entrega'],['cantidad','Cantidad'],
+    ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
+  ]},
+  {id:'agua', nombre:'Contadores Agua', cols:[
+    ['fecha','Fecha'],['hora','Hora'],['lecturaPereira','Lectura Pereira'],
+    ['lecturaCartago','Lectura Cartago'],['nivel','Nivel (cm)'],
+    ['observaciones','Observaciones'],['portero','Portero']
+  ]},
+  {id:'funcionarios', nombre:'Funcionarios Públicos', cols:[
+    ['fecha','Fecha'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['nombre','Nombre'],['cedula','Cédula'],['celular','Celular'],
+    ['empresa','Entidad / Empresa'],['arlInicio','ARL Inicio'],['arlFinal','ARL Estado'],
+    ['portero1','Portero 1'],['portero2','Portero 2']
+  ]},
+  {id:'documentos', nombre:'Documentos Vehículos', cols:[
+    ['nombreEmpleado','Nombre Empleado'],['cedula','Cédula'],['cargo','Cargo'],
+    ['placa','Placa'],['tipoVehiculo','Tipo Vehículo'],
+    ['licencia','Licencia (vigencia)'],['soat','SOAT (vigencia)'],['tecMecanica','Téc. Mecánica (vigencia)'],
+    ['observaciones','Observaciones']
+  ]},
+];
+
+function monthOf(rec){
+  if(rec.fecha && /^\d{4}-\d{2}-\d{2}/.test(rec.fecha)) return rec.fecha.slice(0,7);
+  if(rec._creado) return rec._creado.slice(0,7);
+  return '';
+}
+
+async function fetchModulo(mod){
+  const snap = await get(ref(db, 'porteria/' + mod.nombre.replace(/\s+/g,'')));
+  const val = snap.val() || {};
+  return Object.entries(val).map(([key,v])=>({key,...v}));
+}
 
 // ─── RELOJ ────────────────────────────────────────────────
 function actualizarReloj(){
@@ -184,21 +286,18 @@ if(porteroActivo){
   setTimeout(()=>showMod('home'), 100);
 }
 
-// ─── ENVIAR A GOOGLE SHEETS ───────────────────────────────
-function enviarRegistro(modulo, datos){
-  return new Promise((resolve)=>{
-    try{
-      const params = new URLSearchParams({modulo: modulo, datos: JSON.stringify(datos)});
-      const url = SCRIPT_URL + '?' + params.toString();
-      const img = new Image();
-      img.onload = () => resolve(true);
-      img.onerror = () => resolve(true); // Apps Script no responde con imagen válida, pero la petición sí llega
-      img.src = url;
-    }catch(e){
-      console.error(e);
-      resolve(false);
-    }
-  });
+// ─── GUARDAR EN FIREBASE ──────────────────────────────────
+async function enviarRegistro(modulo, datos){
+  try{
+    const registrosRef = ref(db, 'porteria/' + modulo.replace(/\s+/g,''));
+    const nuevoRef = push(registrosRef);
+    await set(nuevoRef, {...datos, _creado: new Date().toISOString(), _portero: porteroActivo});
+    return true;
+  }catch(e){
+    console.error(e);
+    toast('✗ Error al guardar el registro', 3500);
+    return false;
+  }
 }
 
 // ─── NAVEGACIÓN ───────────────────────────────────────────
@@ -209,7 +308,7 @@ window.showMod = function(mod){
   }
   modActual = mod;
   document.querySelectorAll('.mod-btn').forEach(b=>b.classList.remove('active'));
-  const idx = ['home','cargue','visitantes','personal','braceros','contratistas','minuta','bienes','sinpesar','agua','funcionarios','documentos'];
+  const idx = ['home','cargue','visitantes','personal','braceros','contratistas','minuta','bienes','sinpesar','agua','funcionarios','documentos','historial'];
   const btn = document.querySelectorAll('.mod-btn')[idx.indexOf(mod)];
   if(btn) btn.classList.add('active');
   
@@ -226,6 +325,7 @@ window.showMod = function(mod){
     agua: renderAgua,
     funcionarios: renderFuncionarios,
     documentos: renderDocumentos,
+    historial: renderHistorial,
   };
   if(renders[mod]) renders[mod]();
 };
@@ -353,7 +453,7 @@ async function guardarCargue(){
   if(!datos.nombre){ toast('Ingresa el nombre del conductor'); return; }
   toast('Guardando...');
   await enviarRegistro('Cargue y Descargue', datos);
-  toast('✓ Registro guardado en Google Sheets');
+  toast('✓ Registro guardado');
   setTimeout(()=>renderCargue(), 1000);
 }
 
@@ -398,7 +498,7 @@ async function guardarVisitante(){
   if(!datos.nombre){ toast('Ingresa el nombre del visitante'); return; }
   toast('Guardando...');
   await enviarRegistro('Visitantes', datos);
-  toast('✓ Registro guardado en Google Sheets');
+  toast('✓ Registro guardado');
   setTimeout(()=>renderVisitantes(), 1000);
 }
 
@@ -763,6 +863,88 @@ async function guardarDocumento(){
   toast('✓ Registro guardado');
   setTimeout(()=>renderDocumentos(), 1000);
 }
+
+// ─── MÓDULO: HISTORIAL Y EXPORTAR ─────────────────────────
+function renderHistorial(){
+  const mesActual = new Date().toISOString().slice(0,7);
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <div class="card-title">📊 Historial y Exportar</div>
+      <div class="grid2">
+        <div class="field"><label>Módulo</label>
+          <select id="h-mod">${MODULOS.map(m=>`<option value="${m.id}">${m.nombre}</option>`).join('')}</select>
+        </div>
+        <div class="field"><label>Mes</label><input id="h-mes" type="month" value="${mesActual}"></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn" onclick="cargarHistorial()">🔍 Ver registros</button>
+        <button class="btn btn-primary" onclick="descargarExcel()">📥 Descargar Excel</button>
+      </div>
+    </div>
+    <div class="card" id="h-resultado">
+      <div class="loading">Selecciona módulo y mes, luego pulsa "Ver registros"</div>
+    </div>`;
+}
+
+async function cargarHistorial(){
+  const mod = MODULOS.find(m=>m.id===inp('h-mod'));
+  const mes = inp('h-mes');
+  const cont = document.getElementById('h-resultado');
+  if(!mod || !mes){ toast('Selecciona módulo y mes'); return; }
+  cont.innerHTML = '<div class="loading"><div class="spinner"></div>Cargando registros...</div>';
+  const registros = (await fetchModulo(mod)).filter(r=>monthOf(r)===mes)
+    .sort((a,b)=>(a.fecha||a._creado||'').localeCompare(b.fecha||b._creado||'') || a.key.localeCompare(b.key));
+  if(!registros.length){
+    cont.innerHTML = '<div class="loading">Sin registros para este módulo y mes</div>';
+    return;
+  }
+  const headRow = mod.cols.map(c=>`<th>${c[1]}</th>`).join('');
+  const bodyRows = registros.map(r=>`<tr>${mod.cols.map(c=>`<td>${r[c[0]]??''}</td>`).join('')}</tr>`).join('');
+  cont.innerHTML = `
+    <div style="font-size:12px;color:var(--gris3);margin-bottom:8px">${registros.length} registro(s) — ${mod.nombre}</div>
+    <div class="table-wrap"><table class="hist-table"><thead><tr>${headRow}</tr></thead><tbody>${bodyRows}</tbody></table></div>`;
+}
+
+async function descargarExcel(){
+  const mes = inp('h-mes');
+  if(!mes){ toast('Selecciona un mes'); return; }
+  toast('Generando Excel...', 4000);
+  try{
+    const wb = XLSX.utils.book_new();
+    for(const mod of MODULOS){
+      const registros = (await fetchModulo(mod)).filter(r=>monthOf(r)===mes)
+        .sort((a,b)=>(a.fecha||a._creado||'').localeCompare(b.fecha||b._creado||'') || a.key.localeCompare(b.key));
+      const headers = mod.cols.map(c=>c[1]);
+      const filas = registros.map(r=>mod.cols.map(c=>r[c[0]]??''));
+      const ws = XLSX.utils.aoa_to_sheet([headers, ...filas]);
+      headers.forEach((_,i)=>{
+        const cellRef = XLSX.utils.encode_cell({r:0,c:i});
+        if(ws[cellRef]) ws[cellRef].s = {
+          fill:{fgColor:{rgb:'F5C200'}},
+          font:{color:{rgb:'111111'},bold:true},
+          alignment:{horizontal:'center',vertical:'center'}
+        };
+      });
+      ws['!cols'] = headers.map(h=>({wch: Math.max(12, h.length+2)}));
+      XLSX.utils.book_append_sheet(wb, ws, mod.nombre);
+    }
+    const [anio, mesNum] = mes.split('-');
+    const nombreMes = new Date(Number(anio), Number(mesNum)-1, 1).toLocaleDateString('es-CO',{month:'long'}).toUpperCase();
+    XLSX.writeFile(wb, `APu_Porteria_${nombreMes}_${anio}.xlsx`);
+    toast('✓ Excel descargado');
+  }catch(e){
+    console.error(e);
+    toast('✗ Error al generar el Excel', 3500);
+  }
+}
+
+// ─── EXPONER FUNCIONES USADAS EN onclick="" ───────────────
+Object.assign(window, {
+  iniciarSesion, cerrarSesion,
+  guardarCargue, guardarVisitante, guardarPersonal, guardarBracero, guardarContratista,
+  guardarMinuta, guardarBienes, guardarSinPesar, guardarAgua, guardarFuncionario, guardarDocumento,
+  cargarHistorial, descargarExcel
+});
 
 // ─── INIT ─────────────────────────────────────────────────
 if(porteroActivo){
