@@ -421,6 +421,9 @@ function porteroOptions(selected=''){
   const porteros = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
   return '<option value="">— Seleccionar —</option>' + porteros.map(p=>`<option ${p===selected?'selected':''}>${p}</option>`).join('');
 }
+function selOptions(opciones, selected=''){
+  return opciones.map(o=>`<option ${o===selected?'selected':''}>${o}</option>`).join('');
+}
 
 // ─── MÓDULO: CARGUE Y DESCARGUE (registro abierto/cerrado) ─
 const CARGUE_PATH = 'porteria/CargueyDescargue';
@@ -445,11 +448,15 @@ function renderListaCargue(){
         <div>
           <div style="font-weight:700;font-size:15px">${esc(r.placa)||'—'} · ${esc(r.nombre)}</div>
           <div style="font-size:12px;color:var(--gris3);margin-top:2px">${esc(r.cargue)||'—'} → ${esc(r.descargue)||'—'}</div>
-          <div style="font-size:12px;color:var(--gris3);margin-top:2px">Entró: ${esc(r.fecha)} · Planta ${esc(r.horaEntradaPlanta)||'—'} · Báscula ${esc(r.horaEntradaBascula)||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
+          <div style="font-size:12px;color:var(--gris3);margin-top:2px">Entró: ${esc(r.fecha)} · Planta ${esc(r.horaEntradaPlanta)||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
         </div>
         <span class="badge badge-warn" style="flex-shrink:0">EN PLANTA</span>
       </div>
-      <button class="btn btn-primary btn-block" style="margin-top:10px" onclick="renderFormCierreCargue('${r.key}')">🔒 Cerrar registro (registrar salida)</button>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn" onclick="renderFormAperturaCargue('${r.key}')">✏️ Editar</button>
+        <button class="btn" onclick="eliminarAperturaCargue('${r.key}')">🗑️ Eliminar</button>
+      </div>
+      <button class="btn btn-primary btn-block" style="margin-top:8px" onclick="renderFormCierreCargue('${r.key}')">🔒 Cerrar registro (registrar salida)</button>
     </div>`).join('') : '<div class="loading">No hay vehículos en planta actualmente</div>';
 
   document.getElementById('content').innerHTML = `
@@ -461,66 +468,89 @@ function renderListaCargue(){
     <button class="btn btn-block" style="margin-top:4px" onclick="renderFormAperturaCargue()">+ Registrar nueva entrada</button>`;
 }
 
-function renderFormAperturaCargue(){
+function renderFormAperturaCargue(editKey){
+  const r = editKey ? cargueCtx.abiertos.find(x=>x.key===editKey) : null;
   document.getElementById('content').innerHTML = `
     <div class="card">
-      <div class="card-title">🚛 Nueva entrada — Cargue y Descargue</div>
+      <div class="card-title">🚛 ${r ? 'Editar entrada' : 'Nueva entrada'} — Cargue y Descargue</div>
       <div class="grid2">
-        <div class="field"><label>Fecha</label><input id="c-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-        <div class="field"><label>Placa del vehículo</label><input id="c-placa" type="text" placeholder="Ej: SQY-259" style="text-transform:uppercase"></div>
+        <div class="field"><label>Fecha</label><input id="c-fecha" type="date" value="${r ? esc(r.fecha) : new Date().toISOString().split('T')[0]}"></div>
+        <div class="field"><label>Placa del vehículo</label><input id="c-placa" type="text" value="${r?esc(r.placa):''}" placeholder="Ej: SQY-259" style="text-transform:uppercase"></div>
       </div>
-      <div class="field"><label>Nombre del conductor</label><input id="c-nombre" type="text" placeholder="Nombre completo"></div>
+      <div class="field"><label>Nombre del conductor</label><input id="c-nombre" type="text" value="${r?esc(r.nombre):''}" placeholder="Nombre completo"></div>
       <div class="grid2">
-        <div class="field"><label>Cédula</label><input id="c-cedula" type="text" inputmode="numeric"></div>
+        <div class="field"><label>Cédula</label><input id="c-cedula" type="text" value="${r?esc(r.cedula):''}" inputmode="numeric"></div>
         <div class="field"><label>Dependencia</label>
-          <select id="c-dep"><option>DEPENDIENTE</option><option>INDEPENDIENTE</option></select>
+          <select id="c-dep">${selOptions(['DEPENDIENTE','INDEPENDIENTE'], r?r.dependencia:'DEPENDIENTE')}</select>
         </div>
       </div>
       <div class="grid2">
         <div class="field"><label>ARL</label>
-          <select id="c-arl"><option>VIGENTE</option><option>VENCIDA</option><option>SIN ARL</option></select>
+          <select id="c-arl">${selOptions(['VIGENTE','VENCIDA','SIN ARL'], r?r.arl:'VIGENTE')}</select>
         </div>
-        <div class="field"><label>Celular</label><input id="c-cel" type="tel" placeholder="300 000 0000"></div>
+        <div class="field"><label>Celular</label><input id="c-cel" type="tel" value="${r?esc(r.celular):''}" placeholder="300 000 0000"></div>
+      </div>
+      <div class="field"><label>H. Entrada planta</label><input id="c-hep" type="time" value="${r?esc(r.horaEntradaPlanta):nowTime()}"></div>
+      <div class="grid2">
+        <div class="field"><label>Cargue (producto que sale)</label><input id="c-cargue" type="text" value="${r?esc(r.cargue):''}" placeholder="Ej: FULL FAT" style="text-transform:uppercase"></div>
+        <div class="field"><label>Descargue (producto que entra)</label><input id="c-descargue" type="text" value="${r?esc(r.descargue):''}" placeholder="Ej: LISINA" style="text-transform:uppercase"></div>
       </div>
       <div class="grid2">
-        <div class="field"><label>H. Entrada planta</label><input id="c-hep" type="time" value="${nowTime()}"></div>
-        <div class="field"><label>H. Entrada báscula</label><input id="c-heb" type="time"></div>
+        <div class="field"><label>Origen</label><input id="c-origen" type="text" value="${r?esc(r.origen):''}" style="text-transform:uppercase"></div>
+        <div class="field"><label>Destino</label><input id="c-destino" type="text" value="${r?esc(r.destino):''}" style="text-transform:uppercase"></div>
       </div>
-      <div class="grid2">
-        <div class="field"><label>Cargue (producto que sale)</label><input id="c-cargue" type="text" placeholder="Ej: FULL FAT" style="text-transform:uppercase"></div>
-        <div class="field"><label>Descargue (producto que entra)</label><input id="c-descargue" type="text" placeholder="Ej: LISINA" style="text-transform:uppercase"></div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Origen</label><input id="c-origen" type="text" style="text-transform:uppercase"></div>
-        <div class="field"><label>Destino</label><input id="c-destino" type="text" style="text-transform:uppercase"></div>
-      </div>
-      <div class="field"><label>Portero registra entrada</label><select id="c-p1">${porteroOptions(porteroActivo)}</select></div>
+      <div class="field"><label>Portero registra entrada</label><select id="c-p1">${porteroOptions(r?r.portero1:porteroActivo)}</select></div>
       <div class="btn-row">
         <button class="btn" onclick="renderListaCargue()">✖ Cancelar</button>
-        <button class="btn btn-primary" onclick="guardarAperturaCargue()">✓ Registrar entrada</button>
+        <button class="btn btn-primary" onclick="guardarAperturaCargue(${r?`'${editKey}'`:''})">✓ ${r?'Guardar cambios':'Registrar entrada'}</button>
       </div>
     </div>`;
 }
 
-async function guardarAperturaCargue(){
-  const datos = {
+async function guardarAperturaCargue(editKey){
+  const datosBase = {
     fecha: inp('c-fecha'), placa: inp('c-placa').toUpperCase(),
     nombre: inp('c-nombre'), cedula: inp('c-cedula'),
     dependencia: inp('c-dep'), arl: inp('c-arl'), celular: inp('c-cel'),
-    horaEntradaPlanta: inp('c-hep'), horaSalidaPlanta: '',
-    horaEntradaBascula: inp('c-heb'), horaSalidaBascula: '',
+    horaEntradaPlanta: inp('c-hep'),
     cargue: inp('c-cargue').toUpperCase(), descargue: inp('c-descargue').toUpperCase(),
-    tiquete: '', peso: '', contenedor: '',
     origen: inp('c-origen').toUpperCase(), destino: inp('c-destino').toUpperCase(),
-    observaciones: '',
-    portero1: inp('c-p1'), portero2: '',
+    portero1: inp('c-p1')
+  };
+  if(!datosBase.placa){ toast('Ingresa la placa del vehículo'); return; }
+  if(!datosBase.nombre){ toast('Ingresa el nombre del conductor'); return; }
+
+  if(editKey){
+    const original = cargueCtx.abiertos.find(x=>x.key===editKey);
+    if(!original){ toast('Registro no encontrado'); return; }
+    const {key:_omit, ...base} = original;
+    toast('Guardando cambios...');
+    try{
+      await set(ref(db, CARGUE_PATH + '/' + editKey), {...base, ...datosBase});
+      toast('✓ Registro actualizado');
+      setTimeout(()=>renderCargue(), 800);
+    }catch(e){ console.error(e); toast('✗ Error al actualizar el registro', 3500); }
+    return;
+  }
+
+  const datos = {
+    ...datosBase,
+    horaSalidaPlanta: '', horaEntradaBascula: '', horaSalidaBascula: '',
+    tiquete: '', peso: '', contenedor: '', observaciones: '', portero2: '',
     estado: 'abierto'
   };
-  if(!datos.placa){ toast('Ingresa la placa del vehículo'); return; }
-  if(!datos.nombre){ toast('Ingresa el nombre del conductor'); return; }
   toast('Guardando entrada...');
   const ok = await enviarRegistro('Cargue y Descargue', datos);
   if(ok){ toast('✓ Entrada registrada'); setTimeout(()=>renderCargue(), 800); }
+}
+
+async function eliminarAperturaCargue(key){
+  if(!confirm('¿Eliminar este registro de entrada? Esta acción no se puede deshacer.')) return;
+  try{
+    await remove(ref(db, CARGUE_PATH + '/' + key));
+    toast('✓ Registro eliminado');
+    renderCargue();
+  }catch(e){ console.error(e); toast('✗ Error al eliminar el registro', 3500); }
 }
 
 function renderFormCierreCargue(key){
@@ -532,10 +562,12 @@ function renderFormCierreCargue(key){
       <div style="background:var(--gris);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.7">
         <div><strong>${esc(r.placa)}</strong> — ${esc(r.nombre)} (${esc(r.cedula)||'—'})</div>
         <div>${esc(r.cargue)||'—'} → ${esc(r.descargue)||'—'} · ${esc(r.origen)||'—'} a ${esc(r.destino)||'—'}</div>
-        <div>Entró: ${esc(r.fecha)} · Planta ${esc(r.horaEntradaPlanta)||'—'} · Báscula ${esc(r.horaEntradaBascula)||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
+        <div>Entró: ${esc(r.fecha)} · Planta ${esc(r.horaEntradaPlanta)||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
       </div>
+      <div class="field"><label>H. Salida planta</label><input id="cc-hsp" type="time" value="${nowTime()}"></div>
+      <div class="field"><label style="font-size:11px;color:var(--gris3)">Horas de báscula y tiquete — tomadas del tiquete que entrega el software de báscula al salir el vehículo</label></div>
       <div class="grid2">
-        <div class="field"><label>H. Salida planta</label><input id="cc-hsp" type="time" value="${nowTime()}"></div>
+        <div class="field"><label>H. Entrada báscula</label><input id="cc-heb" type="time"></div>
         <div class="field"><label>H. Salida báscula</label><input id="cc-hsb" type="time"></div>
       </div>
       <div class="grid3">
@@ -561,6 +593,7 @@ async function guardarCierreCargue(key){
   const datos = {
     ...base,
     horaSalidaPlanta: inp('cc-hsp'),
+    horaEntradaBascula: inp('cc-heb'),
     horaSalidaBascula: inp('cc-hsb'),
     tiquete,
     peso: inp('cc-peso'),
@@ -1126,7 +1159,7 @@ async function descargarExcel(){
 // ─── EXPONER FUNCIONES USADAS EN onclick="" ───────────────
 Object.assign(window, {
   iniciarSesion, cerrarSesion,
-  renderListaCargue, renderFormAperturaCargue, guardarAperturaCargue,
+  renderListaCargue, renderFormAperturaCargue, guardarAperturaCargue, eliminarAperturaCargue,
   renderFormCierreCargue, guardarCierreCargue,
   guardarVisitante, guardarPersonal, guardarBracero, guardarContratista,
   guardarMinuta, guardarBienes, guardarSinPesar, guardarAgua, guardarFuncionario, guardarDocumento,
