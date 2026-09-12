@@ -196,24 +196,24 @@ const MODULOS = [
     ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
   ]},
   {id:'visitantes', nombre:'Visitantes', cols:[
-    ['fecha','Fecha'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['fecha','Fecha'],['estado','Estado'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
     ['nombre','Nombre'],['documento','# Documento'],['empresa','Empresa'],
     ['vehiculo','Vehículo'],['placa','Placa'],['color','Color'],
     ['autoriza','Autoriza'],['notas','Notas / Motivo'],
     ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
   ]},
   {id:'personal', nombre:'Personal A+P', cols:[
-    ['fecha','Fecha'],['nombre','Nombre'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['fecha','Fecha'],['estado','Estado'],['nombre','Nombre'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
     ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
   ]},
   {id:'braceros', nombre:'Braceros', cols:[
-    ['fecha','Fecha'],['nombre','Nombre'],['cedula','Cédula'],
+    ['fecha','Fecha'],['estado','Estado'],['nombre','Nombre'],['cedula','Cédula'],
     ['arlInicio','ARL Inicio'],['arlFinal','ARL Final / Estado'],['turno','Turno'],
     ['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
     ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
   ]},
   {id:'contratistas', nombre:'Contratistas', cols:[
-    ['fecha','Fecha'],['nombre','Nombre'],['cedula','Cédula'],['empresa','Empresa'],
+    ['fecha','Fecha'],['estado','Estado'],['nombre','Nombre'],['cedula','Cédula'],['empresa','Empresa'],
     ['arlInicio','ARL Inicio'],['arlFinal','ARL Estado'],['turno','Turno'],
     ['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
     ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
@@ -223,12 +223,12 @@ const MODULOS = [
     ['observaciones','Observaciones'],['portero','Portero']
   ]},
   {id:'bienes', nombre:'Bienes y Llaves', cols:[
-    ['fecha','Fecha'],['horaEntrega','H. Entrega / Salida'],['horaDevolucion','H. Devolución / Entrada'],
+    ['fecha','Fecha'],['estado','Estado'],['horaEntrega','H. Entrega / Salida'],['horaDevolucion','H. Devolución / Entrada'],
     ['nombre','Nombre Solicita'],['seccion','Sección / Cargo'],['autoriza','Autoriza'],
     ['descripcion','Descripción'],['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
   ]},
   {id:'sinpesar', nombre:'Productos sin pesar', cols:[
-    ['fecha','Fecha'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['fecha','Fecha'],['estado','Estado'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
     ['nombre','Nombre'],['documento','# Documento'],['placa','Placa'],
     ['descripcion','Descripción'],['procedencia','Procedencia'],['destino','Destino'],
     ['autoriza','Autoriza'],['recibeEntrega','Recibe o Entrega'],['cantidad','Cantidad'],
@@ -240,7 +240,7 @@ const MODULOS = [
     ['observaciones','Observaciones'],['portero','Portero']
   ]},
   {id:'funcionarios', nombre:'Funcionarios Públicos', cols:[
-    ['fecha','Fecha'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['fecha','Fecha'],['estado','Estado'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
     ['nombre','Nombre'],['cedula','Cédula'],['celular','Celular'],
     ['empresa','Entidad / Empresa'],['arlInicio','ARL Inicio'],['arlFinal','ARL Estado'],
     ['portero1','Portero 1'],['portero2','Portero 2']
@@ -288,7 +288,7 @@ function toast(msg, dur=2500){
   setTimeout(()=>t.classList.remove('show'), dur);
 }
 function today(){ return new Date().toLocaleDateString('es-CO',{day:'2-digit',month:'2-digit',year:'numeric'}); }
-function nowTime(){ return new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'}); }
+function nowTime(){ return new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit',hour12:false}); }
 function inp(id){ return document.getElementById(id)?.value?.trim()||''; }
 
 // ─── LOGIN ────────────────────────────────────────────────
@@ -342,15 +342,15 @@ window.showMod = function(mod){
   const renders = {
     home: renderHome,
     cargue: renderCargue,
-    visitantes: renderVisitantes,
-    personal: renderPersonal,
-    braceros: renderBraceros,
-    contratistas: renderContratistas,
+    visitantes: ()=>renderModAbierto('visitantes'),
+    personal: ()=>renderModAbierto('personal'),
+    braceros: ()=>renderModAbierto('braceros'),
+    contratistas: ()=>renderModAbierto('contratistas'),
     minuta: renderMinuta,
-    bienes: renderBienes,
-    sinpesar: renderSinPesar,
+    bienes: ()=>renderModAbierto('bienes'),
+    sinpesar: ()=>renderModAbierto('sinpesar'),
     agua: renderAgua,
-    funcionarios: renderFuncionarios,
+    funcionarios: ()=>renderModAbierto('funcionarios'),
     documentos: renderDocumentos,
     historial: renderHistorial,
   };
@@ -384,7 +384,7 @@ function renderHome(){
     <div class="mod-grid">
       ${mods.map(m=>`
         <div class="mod-card" onclick="showMod('${m.id}')">
-          ${m.id==='cargue' ? '<span class="badge-count" id="badge-cargue-abiertos"></span>' : ''}
+          ${MODS_ABIERTO_CERRADO.includes(m.id) ? `<span class="badge-count" id="badge-${m.id}-abiertos"></span>` : ''}
           <div class="icon">${m.icon}</div>
           <div class="name">${m.name}</div>
         </div>`).join('')}
@@ -392,19 +392,23 @@ function renderHome(){
     <div style="text-align:center;margin-top:20px">
       <button class="btn" onclick="cerrarSesion()" style="font-size:12px;color:var(--gris3)">Cerrar sesión</button>
     </div>`;
-  actualizarBadgeCargueAbiertos();
+  actualizarBadgesAbiertos();
 }
 
-async function actualizarBadgeCargueAbiertos(){
-  try{
-    const mod = MODULOS.find(m=>m.id==='cargue');
-    const registros = await fetchModulo(mod);
-    const abiertos = registros.filter(r=>r.estado==='abierto').length;
-    const el = document.getElementById('badge-cargue-abiertos');
-    if(!el) return;
-    el.textContent = abiertos;
-    el.style.display = abiertos>0 ? 'flex' : 'none';
-  }catch(e){ console.error(e); }
+const MODS_ABIERTO_CERRADO = ['cargue','visitantes','personal','braceros','contratistas','sinpesar','funcionarios','bienes'];
+
+async function actualizarBadgesAbiertos(){
+  for(const id of MODS_ABIERTO_CERRADO){
+    try{
+      const mod = MODULOS.find(m=>m.id===id);
+      const registros = await fetchModulo(mod);
+      const abiertos = registros.filter(r=>r.estado==='abierto').length;
+      const el = document.getElementById('badge-'+id+'-abiertos');
+      if(!el) continue;
+      el.textContent = abiertos;
+      el.style.display = abiertos>0 ? 'flex' : 'none';
+    }catch(e){ console.error(e); }
+  }
 }
 
 function cerrarSesion(){
@@ -626,171 +630,259 @@ async function guardarCierreCargue(key){
   }
 }
 
-// ─── MÓDULO: VISITANTES ───────────────────────────────────
-function renderVisitantes(){
+// ─── MOTOR GENÉRICO: MÓDULOS CON ENTRADA/SALIDA (abierto/cerrado) ─
+// Igual que Cargue y Descargue: se registra la hora de entrada al crear
+// el registro, y la hora de salida se completa horas después al "cerrarlo".
+const MODOS_AS = {};
+let ctxAS = {};
+
+function campoAS(cfg, f, valor){
+  const id = cfg.prefijo + '-' + f.key;
+  if(f.type==='select'){
+    return `<select id="${id}">${selOptions(f.opciones, valor ?? '')}</select>`;
+  }
+  if(f.type==='portero'){
+    const sel = valor!==undefined ? valor : porteroActivo;
+    return `<select id="${id}">${porteroOptions(sel)}</select>`;
+  }
+  if(f.type==='textarea'){
+    return `<textarea id="${id}"${f.placeholder?` placeholder="${esc(f.placeholder)}"`:''}>${esc(valor||'')}</textarea>`;
+  }
+  const v = (valor!==undefined && valor!==null) ? valor : (f.default ? f.default() : '');
+  const attrs = (f.inputmode?` inputmode="${f.inputmode}"`:'') +
+    (f.placeholder?` placeholder="${esc(f.placeholder)}"`:'') +
+    (f.upper?' style="text-transform:uppercase"':'');
+  return `<input id="${id}" type="${f.type}" value="${esc(v)}"${attrs}>`;
+}
+
+function filaAS(cfg, fila, r){
+  const campos = fila.map(f=>`<div class="field"><label>${f.label}</label>${campoAS(cfg, f, r?r[f.key]:undefined)}</div>`).join('');
+  const clase = fila.length===3 ? 'grid3' : fila.length===2 ? 'grid2' : '';
+  return clase ? `<div class="${clase}">${campos}</div>` : campos;
+}
+
+async function renderModAbierto(id){
+  const cfg = MODOS_AS[id];
+  document.getElementById('content').innerHTML = `<div class="loading"><div class="spinner"></div>Cargando ${cfg.plural}...</div>`;
+  const mod = MODULOS.find(m=>m.id===id);
+  let registros = [];
+  try{ registros = await fetchModulo(mod); }
+  catch(e){ console.error(e); toast('✗ Error al cargar los registros', 3500); }
+  ctxAS[id] = { abiertos: registros.filter(r=>r.estado==='abierto').sort((a,b)=>(a._creado||'').localeCompare(b._creado||'')) };
+  renderListaAbiertos(id);
+}
+
+function renderListaAbiertos(id){
+  const cfg = MODOS_AS[id];
+  const abiertos = ctxAS[id].abiertos;
+  const filas = abiertos.length ? abiertos.map(r=>`
+    <div class="card" style="border-left:4px solid var(--amarillo)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+        <div>
+          <div style="font-weight:700;font-size:15px">${cfg.resumenTitulo(r)}</div>
+          ${cfg.resumenSub(r) ? `<div style="font-size:12px;color:var(--gris3);margin-top:2px">${cfg.resumenSub(r)}</div>` : ''}
+          <div style="font-size:12px;color:var(--gris3);margin-top:2px">${cfg.labelMomento||'Entró'}: ${esc(r.fecha)} · ${esc(r[cfg.campoHoraEntrada])||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
+        </div>
+        <span class="badge badge-warn" style="flex-shrink:0">EN CURSO</span>
+      </div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn" onclick="renderFormAperturaAS('${id}','${r.key}')">✏️ Editar</button>
+        <button class="btn" onclick="eliminarAperturaAS('${id}','${r.key}')">🗑️ Eliminar</button>
+      </div>
+      <button class="btn btn-primary btn-block" style="margin-top:8px" onclick="renderFormCierreAS('${id}','${r.key}')">🔒 Cerrar registro (registrar salida)</button>
+    </div>`).join('') : `<div class="loading">No hay ${cfg.plural} en curso</div>`;
+
+  document.getElementById('content').innerHTML = `
+    <div class="card" style="background:var(--negro);border-color:var(--negro)">
+      <div style="color:var(--amarillo);font-weight:700;font-size:15px">${cfg.icon} ${cfg.tituloLista}</div>
+      <div style="color:#aaa;font-size:12px;margin-top:2px">${abiertos.length} registro(s) en curso — cierra un registro cuando ${cfg.fraseCierre}</div>
+    </div>
+    ${filas}
+    <button class="btn btn-block" style="margin-top:4px" onclick="renderFormAperturaAS('${id}')">+ Registrar nueva entrada</button>`;
+}
+
+function renderFormAperturaAS(id, editKey){
+  const cfg = MODOS_AS[id];
+  const r = editKey ? ctxAS[id].abiertos.find(x=>x.key===editKey) : null;
+  const filasHtml = cfg.filasApertura.map(fila=>filaAS(cfg, fila, r)).join('');
   document.getElementById('content').innerHTML = `
     <div class="card">
-      <div class="card-title">👤 Entrada y Salida de Visitantes</div>
-      <div class="grid2">
-        <div class="field"><label>Fecha</label><input id="v-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-        <div class="field"><label>H. Entrada</label><input id="v-he" type="time" value="${nowTime()}"></div>
+      <div class="card-title">${cfg.icon} ${r?'Editar entrada':'Nueva entrada'} — ${cfg.tituloForm}</div>
+      ${filasHtml}
+      <div class="btn-row">
+        <button class="btn" onclick="renderListaAbiertos('${id}')">✖ Cancelar</button>
+        <button class="btn btn-primary" onclick="guardarAperturaAS('${id}'${editKey?`,'${editKey}'`:''})">✓ ${r?'Guardar cambios':'Registrar entrada'}</button>
       </div>
-      <div class="field"><label>H. Salida</label><input id="v-hs" type="time"></div>
-      <div class="field"><label>Nombre y apellidos</label><input id="v-nombre" type="text"></div>
-      <div class="grid2">
-        <div class="field"><label># Documento</label><input id="v-doc" type="text" inputmode="numeric"></div>
-        <div class="field"><label>Empresa</label><input id="v-empresa" type="text" style="text-transform:uppercase"></div>
-      </div>
-      <div class="grid3">
-        <div class="field"><label>Vehículo</label><input id="v-veh" type="text" placeholder="Moto/Carro"></div>
-        <div class="field"><label>Placa</label><input id="v-placa" type="text" style="text-transform:uppercase"></div>
-        <div class="field"><label>Color</label><input id="v-color" type="text"></div>
-      </div>
-      <div class="field"><label>Autoriza</label><input id="v-autoriza" type="text" placeholder="Nombre de quien autoriza"></div>
-      <div class="field"><label>Notas / Motivo</label><input id="v-notas" type="text" placeholder="Ej: VISITA, COTIZACIÓN..."></div>
-      <div class="grid2">
-        <div class="field"><label>Portero turno 1</label><select id="v-p1">${porteroOptions(porteroActivo)}</select></div>
-        <div class="field"><label>Portero turno 2</label><select id="v-p2">${porteroOptions()}</select></div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="guardarVisitante()">✓ Guardar registro</button>
     </div>`;
 }
 
-async function guardarVisitante(){
-  const datos = {
-    fecha: inp('v-fecha'), horaEntrada: inp('v-he'), horaSalida: inp('v-hs'),
-    nombre: inp('v-nombre'), documento: inp('v-doc'), empresa: inp('v-empresa').toUpperCase(),
-    vehiculo: inp('v-veh'), placa: inp('v-placa').toUpperCase(), color: inp('v-color'),
-    autoriza: inp('v-autoriza'), notas: inp('v-notas'),
-    portero1: inp('v-p1'), portero2: inp('v-p2')
-  };
-  if(!datos.nombre){ toast('Ingresa el nombre del visitante'); return; }
-  toast('Guardando...');
-  await enviarRegistro('Visitantes', datos);
-  toast('✓ Registro guardado');
-  setTimeout(()=>renderVisitantes(), 1000);
+async function guardarAperturaAS(id, editKey){
+  const cfg = MODOS_AS[id];
+  const campos = cfg.filasApertura.flat();
+  const datosBase = {};
+  campos.forEach(f=>{
+    let v = inp(cfg.prefijo + '-' + f.key);
+    if(f.upper) v = v.toUpperCase();
+    datosBase[f.key] = v;
+  });
+  const faltante = campos.find(f=>f.requerido && !datosBase[f.key]);
+  if(faltante){ toast(faltante.msgRequerido || ('Ingresa ' + faltante.label.toLowerCase())); return; }
+
+  if(editKey){
+    const original = ctxAS[id].abiertos.find(x=>x.key===editKey);
+    if(!original){ toast('Registro no encontrado'); return; }
+    const {key:_omit, ...base} = original;
+    toast('Guardando cambios...');
+    try{
+      const mod = MODULOS.find(m=>m.id===id);
+      await set(ref(db, 'porteria/' + mod.nombre.replace(/\s+/g,'') + '/' + editKey), {...base, ...datosBase});
+      toast('✓ Registro actualizado');
+      setTimeout(()=>renderModAbierto(id), 800);
+    }catch(e){ console.error(e); toast('✗ Error al actualizar el registro', 3500); }
+    return;
+  }
+
+  const datos = { ...datosBase, [cfg.campoHoraSalida]: '', portero2: '', estado: 'abierto' };
+  toast('Guardando entrada...');
+  const mod = MODULOS.find(m=>m.id===id);
+  const ok = await enviarRegistro(mod.nombre, datos);
+  if(ok){ toast('✓ Entrada registrada'); setTimeout(()=>renderModAbierto(id), 800); }
 }
+
+async function eliminarAperturaAS(id, key){
+  if(!confirm('¿Eliminar este registro de entrada? Esta acción no se puede deshacer.')) return;
+  try{
+    const mod = MODULOS.find(m=>m.id===id);
+    await remove(ref(db, 'porteria/' + mod.nombre.replace(/\s+/g,'') + '/' + key));
+    toast('✓ Registro eliminado');
+    renderModAbierto(id);
+  }catch(e){ console.error(e); toast('✗ Error al eliminar el registro', 3500); }
+}
+
+function renderFormCierreAS(id, key){
+  const cfg = MODOS_AS[id];
+  const r = ctxAS[id].abiertos.find(x=>x.key===key);
+  if(!r){ toast('Registro no encontrado'); renderListaAbiertos(id); return; }
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <div class="card-title">🔒 Cerrar registro — ${cfg.tituloCierre}</div>
+      <div style="background:var(--gris);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.7">
+        <div><strong>${cfg.resumenTitulo(r)}</strong></div>
+        ${cfg.resumenSub(r) ? `<div>${cfg.resumenSub(r)}</div>` : ''}
+        <div>${cfg.labelMomento||'Entró'}: ${esc(r.fecha)} · ${esc(r[cfg.campoHoraEntrada])||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
+      </div>
+      <div class="field"><label>${cfg.labelHoraCierre}</label><input id="as-cierre-hora" type="time" value="${nowTime()}"></div>
+      <div class="field"><label>Portero registra salida</label><select id="as-cierre-p2">${porteroOptions(porteroActivo)}</select></div>
+      <div class="btn-row">
+        <button class="btn" onclick="renderListaAbiertos('${id}')">✖ Cancelar</button>
+        <button class="btn btn-primary" onclick="guardarCierreAS('${id}','${key}')">✓ Cerrar registro</button>
+      </div>
+    </div>`;
+}
+
+async function guardarCierreAS(id, key){
+  const cfg = MODOS_AS[id];
+  const r = ctxAS[id].abiertos.find(x=>x.key===key);
+  if(!r){ toast('Registro no encontrado'); return; }
+  const hora = inp('as-cierre-hora');
+  if(!hora){ toast('Ingresa la hora de salida'); return; }
+  const {key:_omit, ...base} = r;
+  const datos = {
+    ...base,
+    [cfg.campoHoraSalida]: hora,
+    portero2: inp('as-cierre-p2'),
+    estado: 'cerrado',
+    _cerrado: new Date().toISOString(),
+    _porteroCierre: porteroActivo
+  };
+  toast('Cerrando registro...');
+  try{
+    const mod = MODULOS.find(m=>m.id===id);
+    await set(ref(db, 'porteria/' + mod.nombre.replace(/\s+/g,'') + '/' + key), datos);
+    toast('✓ Registro cerrado');
+    setTimeout(()=>renderModAbierto(id), 800);
+  }catch(e){ console.error(e); toast('✗ Error al cerrar el registro', 3500); }
+}
+
+// ─── MÓDULO: VISITANTES ───────────────────────────────────
+MODOS_AS.visitantes = {
+  prefijo:'v', icon:'👤', plural:'visitantes',
+  tituloLista:'Visitantes en planta', tituloForm:'Entrada y Salida de Visitantes', tituloCierre:'Salida de visitante',
+  fraseCierre:'el visitante se retire',
+  campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
+  filasApertura:[
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]},
+     {key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
+    [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre del visitante'}],
+    [{key:'documento', label:'# Documento', type:'text', inputmode:'numeric'},
+     {key:'empresa', label:'Empresa', type:'text', upper:true}],
+    [{key:'vehiculo', label:'Vehículo', type:'text', placeholder:'Moto/Carro'},
+     {key:'placa', label:'Placa', type:'text', upper:true},
+     {key:'color', label:'Color', type:'text'}],
+    [{key:'autoriza', label:'Autoriza', type:'text', placeholder:'Nombre de quien autoriza'}],
+    [{key:'notas', label:'Notas / Motivo', type:'text', placeholder:'Ej: VISITA, COTIZACIÓN...'}],
+    [{key:'portero1', label:'Portero registra entrada', type:'portero'}],
+  ],
+  resumenTitulo: r => esc(r.nombre)||'—',
+  resumenSub: r => [r.empresa, r.documento?('CC '+r.documento):null, r.placa].filter(Boolean).map(esc).join(' · '),
+};
 
 // ─── MÓDULO: PERSONAL A+P ─────────────────────────────────
-function renderPersonal(){
-  document.getElementById('content').innerHTML = `
-    <div class="card">
-      <div class="card-title">👷 Entrada y Salida Personal ALEN+PRO</div>
-      <div class="field"><label>Fecha</label><input id="pa-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-      <div class="field"><label>Nombre del empleado</label><input id="pa-nombre" type="text"></div>
-      <div class="grid2">
-        <div class="field"><label>H. Entrada</label><input id="pa-he" type="time" value="${nowTime()}"></div>
-        <div class="field"><label>H. Salida</label><input id="pa-hs" type="time"></div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Portero turno 1</label><select id="pa-p1">${porteroOptions(porteroActivo)}</select></div>
-        <div class="field"><label>Portero turno 2</label><select id="pa-p2">${porteroOptions()}</select></div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="guardarPersonal()">✓ Guardar registro</button>
-    </div>`;
-}
-
-async function guardarPersonal(){
-  const datos = {
-    fecha: inp('pa-fecha'), nombre: inp('pa-nombre'),
-    horaEntrada: inp('pa-he'), horaSalida: inp('pa-hs'),
-    portero1: inp('pa-p1'), portero2: inp('pa-p2')
-  };
-  if(!datos.nombre){ toast('Ingresa el nombre'); return; }
-  toast('Guardando...');
-  await enviarRegistro('Personal A+P', datos);
-  toast('✓ Registro guardado');
-  setTimeout(()=>renderPersonal(), 1000);
-}
+MODOS_AS.personal = {
+  prefijo:'pa', icon:'👷', plural:'empleados',
+  tituloLista:'Personal en planta', tituloForm:'Entrada y Salida Personal ALEN+PRO', tituloCierre:'Salida de personal',
+  fraseCierre:'el empleado se retire',
+  campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
+  filasApertura:[
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'nombre', label:'Nombre del empleado', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
+    [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
+    [{key:'portero1', label:'Portero registra entrada', type:'portero'}],
+  ],
+  resumenTitulo: r => esc(r.nombre)||'—',
+  resumenSub: r => '',
+};
 
 // ─── MÓDULO: BRACEROS ─────────────────────────────────────
-function renderBraceros(){
-  document.getElementById('content').innerHTML = `
-    <div class="card">
-      <div class="card-title">💪 Entrada y Salida de Braceros</div>
-      <div class="field"><label>Fecha</label><input id="br-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-      <div class="field"><label>Nombre y apellidos</label><input id="br-nombre" type="text"></div>
-      <div class="field"><label>Cédula</label><input id="br-ced" type="text" inputmode="numeric"></div>
-      <div class="grid2">
-        <div class="field"><label>ARL Inicio</label><input id="br-arli" type="date"></div>
-        <div class="field"><label>ARL Final / Estado</label>
-          <select id="br-arlf"><option>VIGENTE</option><option>CUBIERTO</option><option>VENCIDA</option><option>SIN ARL</option></select>
-        </div>
-      </div>
-      <div class="field"><label>Turno</label>
-        <select id="br-turno"><option>AM</option><option>PM</option><option>NOCTURNO</option></select>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>H. Entrada</label><input id="br-he" type="time" value="${nowTime()}"></div>
-        <div class="field"><label>H. Salida</label><input id="br-hs" type="time"></div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Portero turno 1</label><select id="br-p1">${porteroOptions(porteroActivo)}</select></div>
-        <div class="field"><label>Portero turno 2</label><select id="br-p2">${porteroOptions()}</select></div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="guardarBracero()">✓ Guardar registro</button>
-    </div>`;
-}
-
-async function guardarBracero(){
-  const datos = {
-    fecha: inp('br-fecha'), nombre: inp('br-nombre'), cedula: inp('br-ced'),
-    arlInicio: inp('br-arli'), arlFinal: inp('br-arlf'),
-    turno: inp('br-turno'), horaEntrada: inp('br-he'), horaSalida: inp('br-hs'),
-    portero1: inp('br-p1'), portero2: inp('br-p2')
-  };
-  if(!datos.nombre){ toast('Ingresa el nombre'); return; }
-  toast('Guardando...');
-  await enviarRegistro('Braceros', datos);
-  toast('✓ Registro guardado');
-  setTimeout(()=>renderBraceros(), 1000);
-}
+MODOS_AS.braceros = {
+  prefijo:'br', icon:'💪', plural:'braceros',
+  tituloLista:'Braceros en planta', tituloForm:'Entrada y Salida de Braceros', tituloCierre:'Salida de bracero',
+  fraseCierre:'el bracero se retire',
+  campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
+  filasApertura:[
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
+    [{key:'cedula', label:'Cédula', type:'text', inputmode:'numeric'}],
+    [{key:'arlInicio', label:'ARL Inicio', type:'date'},
+     {key:'arlFinal', label:'ARL Final / Estado', type:'select', opciones:['VIGENTE','CUBIERTO','VENCIDA','SIN ARL']}],
+    [{key:'turno', label:'Turno', type:'select', opciones:['AM','PM','NOCTURNO']}],
+    [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
+    [{key:'portero1', label:'Portero registra entrada', type:'portero'}],
+  ],
+  resumenTitulo: r => esc(r.nombre)||'—',
+  resumenSub: r => [r.cedula?('CC '+r.cedula):null, r.turno].filter(Boolean).map(esc).join(' · '),
+};
 
 // ─── MÓDULO: CONTRATISTAS ─────────────────────────────────
-function renderContratistas(){
-  document.getElementById('content').innerHTML = `
-    <div class="card">
-      <div class="card-title">🦺 Entrada y Salida Personal Contratistas</div>
-      <div class="field"><label>Fecha</label><input id="ct-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-      <div class="field"><label>Nombre y apellidos</label><input id="ct-nombre" type="text"></div>
-      <div class="grid2">
-        <div class="field"><label>Cédula</label><input id="ct-ced" type="text" inputmode="numeric"></div>
-        <div class="field"><label>Empresa</label><input id="ct-emp" type="text" style="text-transform:uppercase"></div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>ARL Inicio</label><input id="ct-arli" type="date"></div>
-        <div class="field"><label>ARL Estado</label>
-          <select id="ct-arlf"><option>VIGENTE</option><option>VENCIDA</option><option>SIN ARL</option></select>
-        </div>
-      </div>
-      <div class="field"><label>Turno</label>
-        <select id="ct-turno"><option>AM</option><option>PM</option><option>NOCTURNO</option></select>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>H. Entrada</label><input id="ct-he" type="time" value="${nowTime()}"></div>
-        <div class="field"><label>H. Salida</label><input id="ct-hs" type="time"></div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Portero turno 1</label><select id="ct-p1">${porteroOptions(porteroActivo)}</select></div>
-        <div class="field"><label>Portero turno 2</label><select id="ct-p2">${porteroOptions()}</select></div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="guardarContratista()">✓ Guardar registro</button>
-    </div>`;
-}
-
-async function guardarContratista(){
-  const datos = {
-    fecha: inp('ct-fecha'), nombre: inp('ct-nombre'), cedula: inp('ct-ced'),
-    empresa: inp('ct-emp').toUpperCase(), arlInicio: inp('ct-arli'), arlFinal: inp('ct-arlf'),
-    turno: inp('ct-turno'), horaEntrada: inp('ct-he'), horaSalida: inp('ct-hs'),
-    portero1: inp('ct-p1'), portero2: inp('ct-p2')
-  };
-  if(!datos.nombre){ toast('Ingresa el nombre'); return; }
-  toast('Guardando...');
-  await enviarRegistro('Contratistas', datos);
-  toast('✓ Registro guardado');
-  setTimeout(()=>renderContratistas(), 1000);
-}
+MODOS_AS.contratistas = {
+  prefijo:'ct', icon:'🦺', plural:'contratistas',
+  tituloLista:'Contratistas en planta', tituloForm:'Entrada y Salida Personal Contratistas', tituloCierre:'Salida de contratista',
+  fraseCierre:'el contratista se retire',
+  campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
+  filasApertura:[
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
+    [{key:'cedula', label:'Cédula', type:'text', inputmode:'numeric'},
+     {key:'empresa', label:'Empresa', type:'text', upper:true}],
+    [{key:'arlInicio', label:'ARL Inicio', type:'date'},
+     {key:'arlFinal', label:'ARL Estado', type:'select', opciones:['VIGENTE','VENCIDA','SIN ARL']}],
+    [{key:'turno', label:'Turno', type:'select', opciones:['AM','PM','NOCTURNO']}],
+    [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
+    [{key:'portero1', label:'Portero registra entrada', type:'portero'}],
+  ],
+  resumenTitulo: r => esc(r.nombre)||'—',
+  resumenSub: r => [r.empresa, r.cedula?('CC '+r.cedula):null, r.turno].filter(Boolean).map(esc).join(' · '),
+};
 
 // ─── MÓDULO: MINUTA ───────────────────────────────────────
 function renderMinuta(){
@@ -831,91 +923,47 @@ async function guardarMinuta(){
 }
 
 // ─── MÓDULO: BIENES Y LLAVES ──────────────────────────────
-function renderBienes(){
-  document.getElementById('content').innerHTML = `
-    <div class="card">
-      <div class="card-title">🔑 Control de Prendas, Llaves y Bienes</div>
-      <div class="field"><label>Fecha</label><input id="bl-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-      <div class="grid2">
-        <div class="field"><label>H. Entrega / Salida</label><input id="bl-he" type="time" value="${nowTime()}"></div>
-        <div class="field"><label>H. Devolución / Entrada</label><input id="bl-hd" type="time"></div>
-      </div>
-      <div class="field"><label>Nombre de quien solicita</label><input id="bl-nombre" type="text"></div>
-      <div class="grid2">
-        <div class="field"><label>Sección / Cargo</label><input id="bl-sec" type="text"></div>
-        <div class="field"><label>Autoriza</label><input id="bl-aut" type="text"></div>
-      </div>
-      <div class="field"><label>Descripción (qué sale/entra)</label>
-        <textarea id="bl-desc" placeholder="Ej: LLAVES DE BÁSCULA, 02 PRENDAS BLANCAS..."></textarea>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Portero turno 1</label><select id="bl-p1">${porteroOptions(porteroActivo)}</select></div>
-        <div class="field"><label>Portero turno 2</label><select id="bl-p2">${porteroOptions()}</select></div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="guardarBienes()">✓ Guardar registro</button>
-    </div>`;
-}
-
-async function guardarBienes(){
-  const datos = {
-    fecha: inp('bl-fecha'), horaEntrega: inp('bl-he'), horaDevolucion: inp('bl-hd'),
-    nombre: inp('bl-nombre'), seccion: inp('bl-sec'), autoriza: inp('bl-aut'),
-    descripcion: inp('bl-desc'), portero1: inp('bl-p1'), portero2: inp('bl-p2')
-  };
-  if(!datos.nombre){ toast('Ingresa el nombre'); return; }
-  toast('Guardando...');
-  await enviarRegistro('Bienes y Llaves', datos);
-  toast('✓ Registro guardado');
-  setTimeout(()=>renderBienes(), 1000);
-}
+MODOS_AS.bienes = {
+  prefijo:'bl', icon:'🔑', plural:'préstamos',
+  tituloLista:'Bienes y llaves pendientes', tituloForm:'Control de Prendas, Llaves y Bienes', tituloCierre:'Devolución de bienes/llaves',
+  fraseCierre:'se devuelva lo prestado', labelMomento:'Entregado',
+  campoHoraEntrada:'horaEntrega', campoHoraSalida:'horaDevolucion', labelHoraCierre:'H. Devolución / Entrada',
+  filasApertura:[
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'horaEntrega', label:'H. Entrega / Salida', type:'time', default:()=>nowTime()}],
+    [{key:'nombre', label:'Nombre de quien solicita', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
+    [{key:'seccion', label:'Sección / Cargo', type:'text'},
+     {key:'autoriza', label:'Autoriza', type:'text'}],
+    [{key:'descripcion', label:'Descripción (qué sale/entra)', type:'textarea', placeholder:'Ej: LLAVES DE BÁSCULA, 02 PRENDAS BLANCAS...'}],
+    [{key:'portero1', label:'Portero registra entrega', type:'portero'}],
+  ],
+  resumenTitulo: r => esc(r.nombre)||'—',
+  resumenSub: r => [r.seccion, r.descripcion].filter(Boolean).map(esc).join(' · '),
+};
 
 // ─── MÓDULO: PRODUCTOS SIN PESAR ──────────────────────────
-function renderSinPesar(){
-  document.getElementById('content').innerHTML = `
-    <div class="card">
-      <div class="card-title">📦 Entrada y Salida de Productos sin Pesar</div>
-      <div class="field"><label>Fecha</label><input id="sp-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-      <div class="grid2">
-        <div class="field"><label>H. Entrada</label><input id="sp-he" type="time" value="${nowTime()}"></div>
-        <div class="field"><label>H. Salida</label><input id="sp-hs" type="time"></div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Nombre</label><input id="sp-nombre" type="text"></div>
-        <div class="field"><label># Documento</label><input id="sp-doc" type="text" inputmode="numeric"></div>
-      </div>
-      <div class="field"><label>Placa del vehículo</label><input id="sp-placa" type="text" style="text-transform:uppercase"></div>
-      <div class="field"><label>Descripción</label><input id="sp-desc" type="text" style="text-transform:uppercase" placeholder="Ej: ESTIBAS DE SEGUNDA, MOTOR..."></div>
-      <div class="grid2">
-        <div class="field"><label>Procedencia</label><input id="sp-proc" type="text" style="text-transform:uppercase"></div>
-        <div class="field"><label>Destino</label><input id="sp-dest" type="text" style="text-transform:uppercase"></div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Autoriza</label><input id="sp-aut" type="text"></div>
-        <div class="field"><label>Recibe o entrega</label><input id="sp-re" type="text"></div>
-      </div>
-      <div class="field"><label>Cantidad</label><input id="sp-cant" type="text" placeholder="Ej: 20 ESTIBAS, 01 UND"></div>
-      <div class="grid2">
-        <div class="field"><label>Portero turno 1</label><select id="sp-p1">${porteroOptions(porteroActivo)}</select></div>
-        <div class="field"><label>Portero turno 2</label><select id="sp-p2">${porteroOptions()}</select></div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="guardarSinPesar()">✓ Guardar registro</button>
-    </div>`;
-}
-
-async function guardarSinPesar(){
-  const datos = {
-    fecha: inp('sp-fecha'), horaEntrada: inp('sp-he'), horaSalida: inp('sp-hs'),
-    nombre: inp('sp-nombre'), documento: inp('sp-doc'), placa: inp('sp-placa').toUpperCase(),
-    descripcion: inp('sp-desc').toUpperCase(), procedencia: inp('sp-proc').toUpperCase(),
-    destino: inp('sp-dest').toUpperCase(), autoriza: inp('sp-aut'), recibeEntrega: inp('sp-re'),
-    cantidad: inp('sp-cant'), portero1: inp('sp-p1'), portero2: inp('sp-p2')
-  };
-  if(!datos.nombre){ toast('Ingresa el nombre'); return; }
-  toast('Guardando...');
-  await enviarRegistro('Productos sin pesar', datos);
-  toast('✓ Registro guardado');
-  setTimeout(()=>renderSinPesar(), 1000);
-}
+MODOS_AS.sinpesar = {
+  prefijo:'sp', icon:'📦', plural:'productos sin pesar',
+  tituloLista:'Productos sin pesar en curso', tituloForm:'Entrada y Salida de Productos sin Pesar', tituloCierre:'Salida de producto',
+  fraseCierre:'el producto/vehículo se retire',
+  campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
+  filasApertura:[
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
+    [{key:'nombre', label:'Nombre', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'},
+     {key:'documento', label:'# Documento', type:'text', inputmode:'numeric'}],
+    [{key:'placa', label:'Placa del vehículo', type:'text', upper:true}],
+    [{key:'descripcion', label:'Descripción', type:'text', upper:true, placeholder:'Ej: ESTIBAS DE SEGUNDA, MOTOR...'}],
+    [{key:'procedencia', label:'Procedencia', type:'text', upper:true},
+     {key:'destino', label:'Destino', type:'text', upper:true}],
+    [{key:'autoriza', label:'Autoriza', type:'text'},
+     {key:'recibeEntrega', label:'Recibe o entrega', type:'text'}],
+    [{key:'cantidad', label:'Cantidad', type:'text', placeholder:'Ej: 20 ESTIBAS, 01 UND'}],
+    [{key:'portero1', label:'Portero registra entrada', type:'portero'}],
+  ],
+  resumenTitulo: r => esc(r.nombre)||'—',
+  resumenSub: r => [r.descripcion, r.placa].filter(Boolean).map(esc).join(' · '),
+};
 
 // ─── MÓDULO: CONTADORES AGUA ──────────────────────────────
 function renderAgua(){
@@ -950,48 +998,25 @@ async function guardarAgua(){
 }
 
 // ─── MÓDULO: FUNCIONARIOS PÚBLICOS ────────────────────────
-function renderFuncionarios(){
-  document.getElementById('content').innerHTML = `
-    <div class="card">
-      <div class="card-title">🏛 Registro Funcionarios Públicos</div>
-      <div class="field"><label>Fecha</label><input id="fp-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
-      <div class="grid2">
-        <div class="field"><label>H. Entrada</label><input id="fp-he" type="time" value="${nowTime()}"></div>
-        <div class="field"><label>H. Salida</label><input id="fp-hs" type="time"></div>
-      </div>
-      <div class="field"><label>Nombre y apellidos</label><input id="fp-nombre" type="text"></div>
-      <div class="grid2">
-        <div class="field"><label>Cédula</label><input id="fp-ced" type="text" inputmode="numeric"></div>
-        <div class="field"><label>Celular</label><input id="fp-cel" type="tel"></div>
-      </div>
-      <div class="field"><label>Entidad / Empresa</label><input id="fp-emp" type="text" style="text-transform:uppercase" placeholder="Ej: ENERGÍA DE PEREIRA"></div>
-      <div class="grid2">
-        <div class="field"><label>ARL Inicio</label><input id="fp-arli" type="date"></div>
-        <div class="field"><label>ARL Estado</label>
-          <select id="fp-arlf"><option>VIGENTE</option><option>VENCIDA</option><option>SIN ARL</option></select>
-        </div>
-      </div>
-      <div class="grid2">
-        <div class="field"><label>Portero 1</label><select id="fp-p1">${porteroOptions(porteroActivo)}</select></div>
-        <div class="field"><label>Portero 2</label><select id="fp-p2">${porteroOptions()}</select></div>
-      </div>
-      <button class="btn btn-primary btn-block" onclick="guardarFuncionario()">✓ Guardar registro</button>
-    </div>`;
-}
-
-async function guardarFuncionario(){
-  const datos = {
-    fecha: inp('fp-fecha'), horaEntrada: inp('fp-he'), horaSalida: inp('fp-hs'),
-    nombre: inp('fp-nombre'), cedula: inp('fp-ced'), celular: inp('fp-cel'),
-    empresa: inp('fp-emp').toUpperCase(), arlInicio: inp('fp-arli'), arlFinal: inp('fp-arlf'),
-    portero1: inp('fp-p1'), portero2: inp('fp-p2')
-  };
-  if(!datos.nombre){ toast('Ingresa el nombre'); return; }
-  toast('Guardando...');
-  await enviarRegistro('Funcionarios Públicos', datos);
-  toast('✓ Registro guardado');
-  setTimeout(()=>renderFuncionarios(), 1000);
-}
+MODOS_AS.funcionarios = {
+  prefijo:'fp', icon:'🏛', plural:'funcionarios',
+  tituloLista:'Funcionarios en planta', tituloForm:'Registro Funcionarios Públicos', tituloCierre:'Salida de funcionario',
+  fraseCierre:'el funcionario se retire',
+  campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
+  filasApertura:[
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
+    [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
+    [{key:'cedula', label:'Cédula', type:'text', inputmode:'numeric'},
+     {key:'celular', label:'Celular', type:'tel'}],
+    [{key:'empresa', label:'Entidad / Empresa', type:'text', upper:true, placeholder:'Ej: ENERGÍA DE PEREIRA'}],
+    [{key:'arlInicio', label:'ARL Inicio', type:'date'},
+     {key:'arlFinal', label:'ARL Estado', type:'select', opciones:['VIGENTE','VENCIDA','SIN ARL']}],
+    [{key:'portero1', label:'Portero registra entrada', type:'portero'}],
+  ],
+  resumenTitulo: r => esc(r.nombre)||'—',
+  resumenSub: r => [r.empresa, r.cedula?('CC '+r.cedula):null].filter(Boolean).map(esc).join(' · '),
+};
 
 // ─── MÓDULO: DOCUMENTOS VEHÍCULOS ────────────────────────
 function renderDocumentos(){
@@ -1172,8 +1197,9 @@ Object.assign(window, {
   iniciarSesion, cerrarSesion, volverAtras,
   renderListaCargue, renderFormAperturaCargue, guardarAperturaCargue, eliminarAperturaCargue,
   renderFormCierreCargue, guardarCierreCargue,
-  guardarVisitante, guardarPersonal, guardarBracero, guardarContratista,
-  guardarMinuta, guardarBienes, guardarSinPesar, guardarAgua, guardarFuncionario, guardarDocumento,
+  renderModAbierto, renderListaAbiertos, renderFormAperturaAS, guardarAperturaAS, eliminarAperturaAS,
+  renderFormCierreAS, guardarCierreAS,
+  guardarMinuta, guardarAgua, guardarDocumento,
   cargarHistorial, descargarExcel,
   renderTablaHistorial, editarFilaHistorial, guardarFilaHistorial, eliminarFilaHistorial
 });
