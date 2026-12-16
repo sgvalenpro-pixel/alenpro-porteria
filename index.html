@@ -182,6 +182,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, push, set, get, remove, update, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBiHo_6dQMOKEMuGpDgOFNMxlFXGKCONDA",
@@ -189,29 +190,27 @@ const firebaseConfig = {
   databaseURL: "https://alenpro-inventario-default-rtdb.firebaseio.com/",
   projectId: "alenpro-inventario"
 };
-const app = initializeApp(firebaseConfig);
+// Nombre 'inventario': el hub usa el mismo nombre, así la sesión de Firebase se comparte en el dominio
+const app = initializeApp(firebaseConfig, 'inventario');
+const auth = getAuth(app);
 const db = getDatabase(app);
 
-// ─── SESIONES ─────────────────────────────────────────────
-// Porteros: nombre + PIN propio (lo asigna Talento Humano en Control de Horas → Porteros).
-// Usuarios del APu (hub): sesión compartida 'apu_sso' que deja el hub al ingresar; entran en modo consulta.
-const SESION_PORTERO_HORAS = 14;
+// ─── SESIONES (Firebase Authentication) ──────────────────
+// Cada persona usa un solo PIN. Por detrás, Firebase verifica el PIN en su servidor:
+//  · Porteros: cuenta portero.<id>.<versión>@apu.alenpro.co; el PIN lo asigna TH (Control de Horas → Porteros).
+//  · Usuarios del APu: la cuenta <usuario>@apu.alenpro.co con la que ingresan al hub (sesión compartida).
+// El rol de cada cuenta está en porteria/ControlHoras/roles/{uid} y las reglas de la base lo exigen.
 // 'samuel' = COMERCIAL (dirección): acceso completo de revisión
 const ROLES_CONTROL_HORAS = ['talento','contabilidad','admin','sst','samuel'];
-let porteroActivo = sessionStorage.getItem('portero_apu') || '';
-{ const exp = Number(sessionStorage.getItem('portero_apu_exp') || 0);
-  if(porteroActivo && exp && Date.now() > exp){ porteroActivo = ''; sessionStorage.removeItem('portero_apu'); sessionStorage.removeItem('portero_apu_exp'); }
-  if(porteroActivo && !exp) sessionStorage.setItem('portero_apu_exp', String(Date.now() + SESION_PORTERO_HORAS*3600*1000)); }
-function leerSSO(){
-  try{ const s = JSON.parse(localStorage.getItem('apu_sso') || 'null'); return s && s.id && s.exp > Date.now() ? s : null; }catch(e){ return null; }
-}
-let usuarioHub = (porteroActivo || sessionStorage.getItem('porteria_sin_sso')) ? null : leerSSO();
-// En el equipo de portería: deja de lado la sesión del APu en esta pestaña para que ingrese un portero
-function ingresarComoPortero(){
-  sessionStorage.setItem('porteria_sin_sso', '1');
-  usuarioHub = null; aplicarSesion(); modActual = 'home';
-  document.getElementById('content').innerHTML = document.getElementById('login-screen')?.outerHTML || '';
-  if(!document.getElementById('sel-portero')) location.reload();
+const HORAS_SESION = { portero: 14, otros: 12 };
+const correoPortero = (id, v) => `portero.${id}.${v}@apu.alenpro.co`;
+const claveDePin = pin => `APu-${pin}-alenpro`;
+let porteroActivo = '';
+let usuarioHub = null;   // { id: rol, nombre }
+async function ingresarComoPortero(){
+  try{ await signOut(auth); }catch(e){}
+  localStorage.removeItem('apu_auth_ts');
+  location.reload();
 }
 const puedeControlHoras = () => !!usuarioHub && ROLES_CONTROL_HORAS.includes(usuarioHub.id);
 // Módulos visibles según quién entra
@@ -219,10 +218,6 @@ function modulosPermitidos(){
   if(porteroActivo) return ['home','cargue','visitantes','personal','braceros','contratistas','minuta','bienes','sinpesar','agua','funcionarios','documentos','historial'];
   if(usuarioHub) return ['home','historial', ...(puedeControlHoras() ? ['horas'] : [])];
   return ['home'];
-}
-async function sha256Hex(txt){
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
-  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 const idPortero = n => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
 let modActual = 'home';
@@ -354,22 +349,24 @@ async function iniciarSesion(){
   const btn = document.getElementById('btn-iniciar'); if(btn) btn.disabled = true;
   msgLogin('');
   try{
-    const reg = (await get(ref(db, 'porteria/ControlHoras/porteros/' + idPortero(p)))).val();
-    if(!reg || !reg.hash){ msgLogin('Aún no tienes PIN. Pídelo a Talento Humano.'); return; }
-    if(await sha256Hex(reg.salt + ':' + pin) !== reg.hash){
+    const pub = (await get(ref(db, 'porteria/ControlHoras/porterosPublico/' + idPortero(p)))).val();
+    if(!pub || !pub.v){ msgLogin('Aún no tienes PIN. Pídelo a Talento Humano.'); return; }
+    localStorage.setItem('apu_auth_ts', String(Date.now()));
+    await signInWithEmailAndPassword(auth, correoPortero(idPortero(p), pub.v), claveDePin(pin));
+    localStorage.removeItem('porteria_intentos');
+    // onAuthStateChanged completa el ingreso
+  }catch(e){
+    const code = e && e.code || '';
+    if(code==='auth/too-many-requests'){ msgLogin('Demasiados intentos. Espera unos minutos.'); return; }
+    if(['auth/invalid-credential','auth/wrong-password','auth/user-not-found','auth/invalid-login-credentials'].includes(code)){
       const n = b.n + 1;
       localStorage.setItem('porteria_intentos', JSON.stringify(n >= 5 ? {n:0, hasta: Date.now() + 5*60000} : {n, hasta:0}));
       document.getElementById('pin-portero').value = '';
       msgLogin(n >= 5 ? 'PIN incorrecto. Bloqueado 5 minutos.' : `PIN incorrecto (${n} de 5 intentos).`);
       return;
     }
-    localStorage.removeItem('porteria_intentos');
-    porteroActivo = p; usuarioHub = null;
-    sessionStorage.setItem('portero_apu', p);
-    sessionStorage.setItem('portero_apu_exp', String(Date.now() + SESION_PORTERO_HORAS*3600*1000));
-    aplicarSesion();
-    showMod('home');
-  }catch(e){ console.error(e); msgLogin('No se pudo verificar el PIN. Revisa la conexión.'); }
+    console.error(e); msgLogin('No se pudo verificar el PIN. Revisa la conexión.');
+  }
   finally{ if(btn) btn.disabled = false; }
 }
 
@@ -383,11 +380,37 @@ function aplicarSesion(){
   document.getElementById('nav-modulos').style.display = (porteroActivo || usuarioHub) ? 'flex' : 'none';
 }
 
-// Restaurar sesión
-if(porteroActivo || usuarioHub){
+// Cierra la sesión al vencer el tiempo aunque la pantalla siga abierta (se revisa cada minuto)
+setInterval(()=>{
+  if(!auth.currentUser || (!porteroActivo && !usuarioHub)) return;
+  const desde = Number(localStorage.getItem('apu_auth_ts') || 0);
+  const limite = (porteroActivo ? HORAS_SESION.portero : HORAS_SESION.otros) * 3600e3;
+  if(!desde || Date.now() - desde > limite){ localStorage.removeItem('apu_auth_ts'); signOut(auth).finally(()=>location.reload()); }
+}, 60000);
+
+// Sesión: la decide Firebase Authentication (y el rol guardado en la base)
+let primeraVez = true;
+onAuthStateChanged(auth, async (user)=>{
+  porteroActivo = ''; usuarioHub = null;
+  if(user){
+    try{
+      const rol = (await get(ref(db, 'porteria/ControlHoras/roles/' + user.uid))).val();
+      const desde = Number(localStorage.getItem('apu_auth_ts') || 0);
+      const limite = (rol && rol.rol==='portero' ? HORAS_SESION.portero : HORAS_SESION.otros) * 3600e3;
+      if(!rol || !rol.rol || !desde || Date.now() - desde > limite){
+        await signOut(auth); localStorage.removeItem('apu_auth_ts');
+        if(!rol || !rol.rol) msgLogin('Tu usuario no tiene acceso a Portería.');
+      } else if(rol.rol==='portero'){
+        porteroActivo = rol.nombre || '';
+      } else {
+        usuarioHub = { id: rol.rol, nombre: rol.nombre || rol.rol.toUpperCase() };
+      }
+    }catch(e){ console.error(e); msgLogin('No se pudo verificar tu acceso. Revisa la conexión.'); }
+  }
   aplicarSesion();
-  setTimeout(()=>showMod('home'), 100);
-}
+  if(porteroActivo || usuarioHub || !primeraVez || modActual!=='home') showMod('home');
+  primeraVez = false;
+});
 
 // ─── GUARDAR EN FIREBASE ──────────────────────────────────
 async function enviarRegistro(modulo, datos){
@@ -508,10 +531,10 @@ async function actualizarBadgesAbiertos(){
   }
 }
 
-function cerrarSesion(){
+async function cerrarSesion(){
   porteroActivo = '';
-  sessionStorage.removeItem('portero_apu');
-  sessionStorage.removeItem('portero_apu_exp');
+  try{ await signOut(auth); }catch(e){ console.error(e); }
+  localStorage.removeItem('apu_auth_ts');
   document.getElementById('portero-activo').textContent = 'Sin portero';
   document.getElementById('nav-modulos').style.display = 'none';
   document.getElementById('content').innerHTML = document.getElementById('login-screen')?.outerHTML || '<div class="loading">Recargando...</div>';
@@ -1597,7 +1620,7 @@ async function renderControlHoras(){
   document.getElementById('content').innerHTML = '<div class="loading"><div class="spinner"></div>Cargando Control de Horas...</div>';
   try{
     const m = await import('./control-horas.js');
-    m.montar(document.getElementById('content'), db, usuarioHub ? { usuario: usuarioHub.nombre, rol: usuarioHub.id } : null);
+    m.montar(document.getElementById('content'), db, usuarioHub ? { usuario: usuarioHub.nombre, rol: usuarioHub.id } : null, firebaseConfig);
   }catch(e){ console.error(e); toast('✗ No se pudo cargar Control de Horas', 3500); }
 }
 

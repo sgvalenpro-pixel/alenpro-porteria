@@ -5,10 +5,13 @@
 // Lo carga index.html al entrar al módulo. Piloto v0.1 — diciembre 2026.
 // ═══════════════════════════════════════════════════════════════
 import { ref, get, set, update, push, query, orderByKey, startAt, endAt } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { initializeAuth, inMemoryPersistence, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import * as M from './motor.js';
 import * as PX from './programacion-excel.js';
 
 let db = null;   // la entrega Portería al montar el módulo
+let firebaseConfig = null;   // para crear las cuentas internas de los porteros
 
 // Rutas en Firebase
 const P_EMP = 'porteria/ControlHoras/empleados';
@@ -175,11 +178,11 @@ async function importarEmpleados(input){
 }
 
 // ═══ PORTEROS (solo Talento Humano) ═══════════════════════
+// Cada portero tiene una cuenta interna de Firebase (portero.<id>.<versión>@apu.alenpro.co) cuya contraseña
+// sale de su PIN. Asignar un PIN nuevo crea la versión siguiente y retira el rol de la anterior.
 const idPortero = n => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-async function sha256Hex(txt){
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
-  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
-}
+const correoPortero = (id, v) => `portero.${id}.${v}@apu.alenpro.co`;
+const claveDePin = pin => `APu-${pin}-alenpro`;
 async function renderPorteros(){
   $('ch-content').innerHTML = '<div class="loading">Cargando porteros...</div>';
   let regs = {};
@@ -187,29 +190,51 @@ async function renderPorteros(){
   const fecha = ts => ts ? new Date(ts - 5*3600*1000).toISOString().slice(0,16).replace('T',' ') : '';
   $('ch-content').innerHTML = `
     <div class="card card-dark"><strong>PIN de los porteros</strong>
-      Cada portero entra a Portería con su nombre y este PIN de 4 dígitos. Se guarda cifrado: si alguien lo olvida, asígnale uno nuevo.</div>
+      Cada portero entra a Portería con su nombre y este PIN de 4 dígitos. Firebase lo verifica en su servidor; nadie puede leerlo. Si alguien lo olvida, asígnale uno nuevo.</div>
     <div class="table-wrap" style="max-height:none"><table class="t"><thead><tr><th>Portero</th><th>Estado</th><th>Nuevo PIN</th><th>Confirmar</th><th></th></tr></thead><tbody>
-    ${PORTEROS.map(n=>{ const id = idPortero(n), r = regs[id];
+    ${PORTEROS.map(n=>{ const id = idPortero(n), r = regs[id]; const activo = r && r.uid;
       return `<tr><td><strong>${esc(n)}</strong></td>
-        <td>${r?.hash ? `<span class="badge b-ok">PIN asignado</span><div class="muted">${esc(r.asignadoPor||'')} · ${esc(fecha(r.ts))}</div>` : '<span class="badge b-err">Sin PIN — no puede ingresar</span>'}</td>
+        <td>${activo ? `<span class="badge b-ok">PIN asignado</span><div class="muted">${esc(r.asignadoPor||'')} · ${esc(fecha(r.ts))}</div>` : '<span class="badge b-err">Sin PIN — no puede ingresar</span>'}</td>
         <td><input id="pin1-${id}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px"></td>
         <td><input id="pin2-${id}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px"></td>
-        <td><button class="btn btn-sm btn-primary" onclick="CH.asignarPin('${esc(n)}')">${r?.hash?'Cambiar PIN':'Asignar PIN'}</button></td></tr>`; }).join('')}
+        <td><button class="btn btn-sm btn-primary" id="btn-pin-${id}" onclick="CH.asignarPin('${esc(n)}')">${activo?'Cambiar PIN':'Asignar PIN'}</button></td></tr>`; }).join('')}
     </tbody></table></div>
-    <p class="muted" style="margin-top:8px">Entrégale el PIN a cada portero en persona. Tras 5 intentos fallidos, Portería bloquea el ingreso por 5 minutos en ese equipo.</p>`;
+    <p class="muted" style="margin-top:8px">Entrégale el PIN a cada portero en persona. Tras 5 intentos fallidos, Portería bloquea el ingreso por 5 minutos en ese equipo, y Firebase bloquea por su lado los intentos repetidos.</p>`;
 }
 async function asignarPin(nombre){
   if(!ADMIN_PIN.includes(S.rol)){ toast('Solo Talento Humano asigna PIN'); return; }
+  if(!firebaseConfig){ toast('Falta la configuración de Firebase'); return; }
   const id = idPortero(nombre);
   const a = $('pin1-'+id).value.trim(), b = $('pin2-'+id).value.trim();
   if(!/^\d{4}$/.test(a)){ toast('El PIN debe tener 4 dígitos'); return; }
   if(a!==b){ toast('Los dos PIN no coinciden'); return; }
   if(/^(\d)\1{3}$/.test(a) || ['1234','4321','0123','9876'].includes(a)){ toast('Ese PIN es muy fácil de adivinar; usa otro'); return; }
-  const salt = Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x=>x.toString(16).padStart(2,'0')).join('');
+  const btn = $('btn-pin-'+id); if(btn) btn.disabled = true;
+  let app2 = null;
   try{
-    await set(ref(db, `${P_PORTEROS}/${id}`), { nombre, salt, hash: await sha256Hex(salt + ':' + a), asignadoPor: S.usuario, ts: Date.now() });
+    const prev = (await get(ref(db, `${P_PORTEROS}/${id}`))).val() || {};
+    const v = (Number(prev.v) || 0) + 1;
+    // Cuenta nueva en una app aparte, para no cerrar la sesión de quien está asignando
+    app2 = initializeApp(firebaseConfig, 'alta-portero-' + Date.now());
+    const auth2 = initializeAuth(app2, { persistence: inMemoryPersistence });
+    const cred = await createUserWithEmailAndPassword(auth2, correoPortero(id, v), claveDePin(a));
+    const uid = cred.user.uid;
+    await signOut(auth2);
+    const cambios = {
+      [`porteros/${id}`]: { nombre, v, uid, asignadoPor: S.usuario, ts: Date.now() },
+      [`porterosPublico/${id}`]: { v },
+      [`roles/${uid}`]: { rol: 'portero', nombre },
+    };
+    if(prev.uid && prev.uid !== uid) cambios[`roles/${prev.uid}`] = null;   // el PIN anterior deja de servir
+    await update(ref(db, 'porteria/ControlHoras'), cambios);
     toast(`✓ PIN de ${nombre} guardado`); renderPorteros();
-  }catch(e){ console.error(e); toast('✗ No se pudo guardar el PIN', 3500); }
+  }catch(e){
+    console.error(e);
+    toast(e && e.code==='auth/operation-not-allowed' ? 'Firebase aún no tiene activado el ingreso con correo' : '✗ No se pudo guardar el PIN', 4000);
+  }finally{
+    if(app2) deleteApp(app2).catch(()=>{});
+    if(btn) btn.disabled = false;
+  }
 }
 
 // ═══ PROGRAMACIÓN ══════════════════════════════════════════
@@ -756,8 +781,8 @@ const CSS = `
 .ch .chk input,.ch-modal .chk input{width:auto}`;
 
 /** Monta el módulo dentro de Portería. el = contenedor, dbPorteria = instancia de Firebase de Portería */
-export function montar(el, dbPorteria, sesion){
-  db = dbPorteria;
+export function montar(el, dbPorteria, sesion, config){
+  db = dbPorteria; firebaseConfig = config || null;
   if(!document.getElementById('ch-css')){ const s=document.createElement('style'); s.id='ch-css'; s.textContent=CSS; document.head.appendChild(s); }
   if(!document.getElementById('ch-modal')){ const m=document.createElement('div'); m.id='ch-modal'; m.className='ch-modal'; document.body.appendChild(m); }
   el.innerHTML = `<div class="ch">
