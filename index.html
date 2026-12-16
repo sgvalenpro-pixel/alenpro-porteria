@@ -137,6 +137,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
     <button class="mod-btn" onclick="showMod('funcionarios')">🏛 Func. Públicos</button>
     <button class="mod-btn" onclick="showMod('documentos')">🚗 Docs Vehículos</button>
     <button class="mod-btn" onclick="showMod('historial')">📊 Historial y Exportar</button>
+    <button class="mod-btn" onclick="showMod('horas')">⏱ Control de Horas</button>
    </div>
    <button class="nav-arrow" onclick="scrollNav(160)" aria-label="Siguiente">›</button>
   </div>
@@ -161,6 +162,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
         </div>
         <button class="btn btn-primary btn-block" onclick="iniciarSesion()">Iniciar turno</button>
       </div>
+      <button class="btn btn-block" style="margin-top:4px" onclick="showMod('horas')">⏱ Control de Horas — Talento Humano y Contabilidad</button>
     </div>
   </div>
 </div>
@@ -169,7 +171,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getDatabase, ref, push, set, get, remove } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+import { getDatabase, ref, push, set, get, remove, update, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBiHo_6dQMOKEMuGpDgOFNMxlFXGKCONDA",
@@ -203,7 +205,9 @@ const MODULOS = [
     ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
   ]},
   {id:'personal', nombre:'Personal A+P', cols:[
-    ['fecha','Fecha'],['estado','Estado'],['nombre','Nombre'],['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
+    ['fecha','Fecha'],['estado','Estado'],['nombre','Nombre'],['cedula','Cédula'],['cargo','Cargo'],
+    ['turno','Turno'],['programado','Turno programado'],['cotejo','Cotejo'],
+    ['horaEntrada','H. Entrada'],['horaSalida','H. Salida'],
     ['portero1','Portero Turno 1'],['portero2','Portero Turno 2']
   ]},
   {id:'braceros', nombre:'Braceros', cols:[
@@ -287,6 +291,8 @@ function toast(msg, dur=2500){
   t.textContent=msg; t.classList.add('show');
   setTimeout(()=>t.classList.remove('show'), dur);
 }
+// Fecha de hoy en hora de Colombia (toISOString da la fecha UTC: después de las 7 p. m. marcaba el día siguiente)
+function fechaHoyCO(ms=Date.now()){ return new Date(ms - 5*3600*1000).toISOString().slice(0,10); }
 function today(){ return new Date().toLocaleDateString('es-CO',{day:'2-digit',month:'2-digit',year:'numeric'}); }
 function nowTime(){ return new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit',hour12:false}); }
 function inp(id){ return document.getElementById(id)?.value?.trim()||''; }
@@ -329,13 +335,15 @@ window.scrollNav = function(delta){
 }
 
 window.showMod = function(mod){
-  if(!porteroActivo && mod!=='home'){
+  if(!porteroActivo && mod!=='home' && mod!=='horas'){
     toast('Selecciona tu nombre primero');
     return;
   }
   modActual = mod;
   document.querySelectorAll('.mod-btn').forEach(b=>b.classList.remove('active'));
-  const idx = ['home','cargue','visitantes','personal','braceros','contratistas','minuta','bienes','sinpesar','agua','funcionarios','documentos','historial'];
+  const idx = ['home','cargue','visitantes','personal','braceros','contratistas','minuta','bienes','sinpesar','agua','funcionarios','documentos','historial','horas'];
+  // Control de Horas usa tablas anchas: se amplía la app solo en ese módulo
+  document.querySelector('.app').style.maxWidth = mod==='horas' ? '1200px' : '';
   const btn = document.querySelectorAll('.mod-btn')[idx.indexOf(mod)];
   if(btn){ btn.classList.add('active'); btn.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'}); }
   
@@ -343,7 +351,7 @@ window.showMod = function(mod){
     home: renderHome,
     cargue: renderCargue,
     visitantes: ()=>renderModAbierto('visitantes'),
-    personal: ()=>renderModAbierto('personal'),
+    personal: renderPersonal,
     braceros: ()=>renderModAbierto('braceros'),
     contratistas: ()=>renderModAbierto('contratistas'),
     minuta: renderMinuta,
@@ -353,6 +361,7 @@ window.showMod = function(mod){
     funcionarios: ()=>renderModAbierto('funcionarios'),
     documentos: renderDocumentos,
     historial: renderHistorial,
+    horas: renderControlHoras,
   };
   if(renders[mod]) renders[mod]();
 };
@@ -375,6 +384,7 @@ function renderHome(){
     {id:'agua', icon:'💧', name:'Contadores Agua'},
     {id:'funcionarios', icon:'🏛', name:'Func. Públicos'},
     {id:'documentos', icon:'🚗', name:'Docs Vehículos'},
+    {id:'horas', icon:'⏱', name:'Control de Horas (TH)'},
   ];
   document.getElementById('content').innerHTML = `
     <div class="card" style="background:var(--negro);border-color:var(--negro)">
@@ -426,6 +436,8 @@ function cerrarSesion(){
 function volverAtras(){
   if(porteroActivo){
     cerrarSesion();
+  }else if(modActual==='horas'){
+    location.reload();   // vuelve a la pantalla de ingreso de Portería
   }else{
     location.href = 'https://sgvalenpro-pixel.github.io/';
   }
@@ -489,7 +501,7 @@ function renderFormAperturaCargue(editKey){
     <div class="card">
       <div class="card-title">🚛 ${r ? 'Editar entrada' : 'Nueva entrada'} — Cargue y Descargue</div>
       <div class="grid2">
-        <div class="field"><label>Fecha</label><input id="c-fecha" type="date" value="${r ? esc(r.fecha) : new Date().toISOString().split('T')[0]}"></div>
+        <div class="field"><label>Fecha</label><input id="c-fecha" type="date" value="${r ? esc(r.fecha) : fechaHoyCO()}"></div>
         <div class="field"><label>Placa del vehículo</label><input id="c-placa" type="text" value="${r?esc(r.placa):''}" placeholder="Ej: SQY-259" style="text-transform:uppercase"></div>
       </div>
       <div class="field"><label>Nombre del conductor</label><input id="c-nombre" type="text" value="${r?esc(r.nombre):''}" placeholder="Nombre completo"></div>
@@ -811,7 +823,7 @@ MODOS_AS.visitantes = {
   fraseCierre:'el visitante se retire',
   campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
   filasApertura:[
-    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]},
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>fechaHoyCO()},
      {key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
     [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre del visitante'}],
     [{key:'documento', label:'# Documento', type:'text', inputmode:'numeric'},
@@ -827,14 +839,15 @@ MODOS_AS.visitantes = {
   resumenSub: r => [r.empresa, r.documento?('CC '+r.documento):null, r.placa].filter(Boolean).map(esc).join(' · '),
 };
 
-// ─── MÓDULO: PERSONAL A+P ─────────────────────────────────
+// ─── MÓDULO: PERSONAL A+P — registro libre (respaldo) ──────
+// Se usa solo mientras Talento Humano no haya cargado la lista de empleados.
 MODOS_AS.personal = {
   prefijo:'pa', icon:'👷', plural:'empleados',
   tituloLista:'Personal en planta', tituloForm:'Entrada y Salida Personal ALEN+PRO', tituloCierre:'Salida de personal',
   fraseCierre:'el empleado se retire',
   campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
   filasApertura:[
-    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>fechaHoyCO()}],
     [{key:'nombre', label:'Nombre del empleado', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
     [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
     [{key:'portero1', label:'Portero registra entrada', type:'portero'}],
@@ -843,6 +856,212 @@ MODOS_AS.personal = {
   resumenSub: r => '',
 };
 
+// ─── MÓDULO: PERSONAL A+P (control de ingreso con turno) ──
+// El portero elige al empleado de la lista maestra (horas/empleados, la administra
+// Talento Humano en APu Control de Horas) y el turno. La hora la pone el servidor
+// de Firebase y no se puede editar aquí; las correcciones las hace TH.
+const PERSONAL_PATH = 'porteria/PersonalA+P';
+const TURNOS_PERSONAL = [
+  ['6-1','06:00','13:00'],['1-8','13:00','20:00'],['8-3','08:00','15:00'],['10-5','22:00','05:00'],
+  ['2-10','14:00','22:00'],['10-6','22:00','06:00'],['6-2','06:00','14:00'],
+  ['8-12','08:00','12:00','sábado'],['2-4','14:00','16:00','jornada partida']
+];
+const turnoTxt = t => { const x = TURNOS_PERSONAL.find(r=>r[0]===t); return x ? `${x[0]} · ${x[1]}–${x[2]}${x[3]?' ('+x[3]+')':''}` : (t||'—'); };
+let personalCtx = { empleados:{}, abiertos:[], hoy:[], prog:{}, progAyer:{}, sel:null };
+
+function horaCO(){ return Number(new Date(Date.now()-5*3600*1000).toISOString().slice(11,13)); }
+// Fecha del turno: un turno nocturno registrado después de medianoche pertenece al día anterior
+function fechaTurno(turno){
+  const t = TURNOS_PERSONAL.find(r=>r[0]===turno);
+  const ini = t ? Number(t[1].slice(0,2)) : 0;
+  return (ini >= 18 && horaCO() < 6) ? fechaHoyCO(Date.now()-24*3600*1000) : fechaHoyCO();
+}
+function cotejo(cedula, turno){
+  const f = fechaTurno(turno);
+  const p = (f===fechaHoyCO() ? personalCtx.prog : personalCtx.progAyer)[cedula];
+  if(!p || !p.turno) return {estado:'NO_PROGRAMADO', programado:'', texto:'No está programado hoy', clase:'badge-err'};
+  if(p.turno==='DESC') return {estado:'DESCANSO', programado:'DESC', texto:'Programado en descanso', clase:'badge-err'};
+  if(p.turno!==turno) return {estado:'OTRO_TURNO', programado:p.turno, texto:`Programado en turno ${p.turno}`, clase:'badge-warn'};
+  return {estado:'OK', programado:p.turno, texto:'Coincide con la programación', clase:'badge-ok'};
+}
+
+async function renderPersonal(){
+  document.getElementById('content').innerHTML = '<div class="loading"><div class="spinner"></div>Cargando personal...</div>';
+  const hoy = fechaHoyCO(), ayer = fechaHoyCO(Date.now()-24*3600*1000);
+  try{
+    const [e, r, p, pa] = await Promise.all([
+      get(ref(db,'horas/empleados')), get(ref(db,PERSONAL_PATH)),
+      get(ref(db,'horas/programacion/'+hoy)), get(ref(db,'horas/programacion/'+ayer))
+    ]);
+    personalCtx.empleados = e.val() || {};
+    const regs = Object.entries(r.val()||{}).map(([key,v])=>({key,...v}));
+    personalCtx.abiertos = regs.filter(x=>x.estado==='abierto').sort((a,b)=>(a._creado||'').localeCompare(b._creado||''));
+    personalCtx.hoy = regs.filter(x=>x.fecha===hoy);
+    personalCtx.prog = p.val() || {};
+    personalCtx.progAyer = pa.val() || {};
+  }catch(err){ console.error(err); toast('✗ Error al cargar el personal', 3500); }
+  // Sin lista maestra todavía: se sigue registrando como antes
+  if(!Object.keys(personalCtx.empleados).length){ renderModAbierto('personal'); return; }
+  renderListaPersonal();
+}
+
+function renderListaPersonal(){
+  const {abiertos, empleados, prog, hoy} = personalCtx;
+  const filas = abiertos.length ? abiertos.map(r=>`
+    <div class="card" style="border-left:4px solid var(--amarillo)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+        <div>
+          <div style="font-weight:700;font-size:15px">${esc(r.nombre)||'—'}</div>
+          <div style="font-size:12px;color:var(--gris3);margin-top:2px">${r.cedula?'CC '+esc(r.cedula)+' · ':''}Turno ${esc(turnoTxt(r.turno))}</div>
+          <div style="font-size:12px;color:var(--gris3);margin-top:2px">Entró: ${esc(r.fecha)} · ${esc(r.horaEntrada)||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
+        </div>
+        <span class="badge ${r.cotejo==='OK'?'badge-ok':r.cotejo?'badge-warn':'badge-warn'}" style="flex-shrink:0">${r.cotejo==='OK'?'EN TURNO':r.cotejo==='OTRO_TURNO'?'OTRO TURNO':r.cotejo?'NO PROGRAMADO':'EN CURSO'}</span>
+      </div>
+      <button class="btn btn-primary btn-block" style="margin-top:10px" onclick="renderFormSalidaPersonal('${r.key}')">🔒 Registrar salida</button>
+    </div>`).join('') : '<div class="loading">No hay personal en planta</div>';
+
+  const yaEntraron = new Set([...hoy.map(x=>x.cedula), ...abiertos.map(x=>x.cedula)]);
+  const pendientes = Object.entries(prog).filter(([ced,p])=>p && p.turno && p.turno!=='DESC' && !yaEntraron.has(ced))
+    .map(([ced,p])=>({ced, turno:p.turno, nombre:empleados[ced]?.nombre||ced}))
+    .sort((a,b)=>a.turno.localeCompare(b.turno)||a.nombre.localeCompare(b.nombre));
+
+  document.getElementById('content').innerHTML = `
+    <div class="card" style="background:var(--negro);border-color:var(--negro)">
+      <div style="color:var(--amarillo);font-weight:700;font-size:15px">👷 Personal en planta</div>
+      <div style="color:#aaa;font-size:12px;margin-top:2px">${abiertos.length} en planta — la hora la toma el sistema al registrar</div>
+    </div>
+    <button class="btn btn-primary btn-block" style="margin:0 0 12px" onclick="renderFormEntradaPersonal()">+ Registrar entrada</button>
+    ${filas}
+    ${pendientes.length ? `<div class="card">
+      <div class="card-title">Programados hoy que no han ingresado (${pendientes.length})</div>
+      ${pendientes.map(p=>`<div style="display:flex;justify-content:space-between;font-size:13px;padding:5px 0;border-bottom:1px solid var(--gris2)"><span>${esc(p.nombre)}</span><span style="color:var(--gris3)">${esc(p.turno)}</span></div>`).join('')}
+    </div>` : ''}`;
+}
+
+function renderFormEntradaPersonal(){
+  personalCtx.sel = null;
+  const n = Object.keys(personalCtx.empleados).length;
+  if(!n){
+    document.getElementById('content').innerHTML = `<div class="card"><div class="card-title">Sin lista de empleados</div>
+      <p style="font-size:14px;line-height:1.5">Talento Humano debe cargar la lista de empleados en APu Control de Horas antes de registrar ingresos.</p>
+      <button class="btn btn-block" onclick="renderListaPersonal()">← Volver</button></div>`;
+    return;
+  }
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <div class="card-title">👷 Registrar entrada de personal</div>
+      <div class="field"><label>Buscar empleado (nombre o cédula)</label>
+        <input id="pe-buscar" type="search" autocomplete="off" placeholder="Escribe para buscar..." oninput="filtrarEmpleadosPersonal()"></div>
+      <div id="pe-lista" style="max-height:260px;overflow-y:auto;margin-bottom:10px"></div>
+      <div id="pe-detalle"></div>
+      <div class="btn-row"><button class="btn" onclick="renderListaPersonal()">✖ Cancelar</button></div>
+    </div>`;
+  filtrarEmpleadosPersonal();
+  document.getElementById('pe-buscar').focus();
+}
+
+function filtrarEmpleadosPersonal(){
+  const q = (document.getElementById('pe-buscar')?.value||'').trim().toUpperCase();
+  const enPlanta = new Set(personalCtx.abiertos.map(r=>r.cedula));
+  const lista = Object.values(personalCtx.empleados)
+    .filter(e=>e && e.activo!==false && e.controlHoras!==false && !enPlanta.has(String(e.cedula)))
+    .filter(e=>!q || (e.nombre||'').toUpperCase().includes(q) || String(e.cedula).includes(q))
+    .sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+  document.getElementById('pe-lista').innerHTML = lista.length ? lista.map(e=>{
+    const p = personalCtx.prog[e.cedula];
+    return `<button class="btn" style="width:100%;justify-content:space-between;margin-bottom:6px;text-align:left" onclick="seleccionarEmpleadoPersonal('${esc(e.cedula)}')">
+      <span><strong>${esc(e.nombre)}</strong><br><span style="font-size:11px;color:var(--gris3)">${esc(e.cargo||'')} · CC ${esc(e.cedula)}</span></span>
+      <span style="font-size:12px;color:var(--gris3)">${p&&p.turno?esc(p.turno):''}</span></button>`;
+  }).join('') : '<div style="font-size:13px;color:var(--gris3);padding:8px">Sin resultados (o ya está en planta)</div>';
+}
+
+function seleccionarEmpleadoPersonal(cedula){
+  const e = personalCtx.empleados[cedula]; if(!e) return;
+  personalCtx.sel = e;
+  const p = personalCtx.prog[cedula] || (horaCO()<6 ? personalCtx.progAyer[cedula] : null);
+  const turnoDef = p && p.turno && p.turno!=='DESC' ? p.turno : '';
+  document.getElementById('pe-lista').innerHTML = '';
+  document.getElementById('pe-buscar').value = e.nombre;
+  document.getElementById('pe-detalle').innerHTML = `
+    <div style="background:var(--gris);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.7">
+      <div><strong>${esc(e.nombre)}</strong></div><div>CC ${esc(e.cedula)} · ${esc(e.cargo||'')}</div>
+    </div>
+    <div class="field"><label>Turno al que ingresa</label>
+      <select id="pe-turno" onchange="actualizarCotejoPersonal()">
+        <option value="">— Seleccionar —</option>
+        ${TURNOS_PERSONAL.map(t=>`<option value="${t[0]}" ${t[0]===turnoDef?'selected':''}>${esc(turnoTxt(t[0]))}</option>`).join('')}
+      </select></div>
+    <div id="pe-cotejo" style="margin-bottom:10px"></div>
+    <div class="field"><label>Hora de entrada</label>
+      <div style="font-size:22px;font-weight:700" id="pe-hora">${nowTime()}</div>
+      <div style="font-size:11px;color:var(--gris3)">Se guarda la hora del servidor al presionar Registrar</div></div>
+    <button class="btn btn-primary btn-block" onclick="guardarEntradaPersonal()">✓ Registrar entrada</button>`;
+  actualizarCotejoPersonal();
+}
+
+function actualizarCotejoPersonal(){
+  const e = personalCtx.sel; const t = document.getElementById('pe-turno')?.value;
+  const el = document.getElementById('pe-cotejo'); if(!el) return;
+  if(!e || !t){ el.innerHTML=''; return; }
+  const c = cotejo(String(e.cedula), t);
+  el.innerHTML = `<span class="badge ${c.clase}">${esc(c.texto)}</span>${c.estado!=='OK'?'<div style="font-size:12px;color:var(--gris3);margin-top:4px">Se registra igual; Talento Humano lo revisa.</div>':''}`;
+}
+
+async function guardarEntradaPersonal(){
+  const e = personalCtx.sel; const turno = inp('pe-turno');
+  if(!e){ toast('Selecciona el empleado'); return; }
+  if(!turno){ toast('Selecciona el turno'); return; }
+  // Evitar doble entrada abierta
+  try{
+    const snap = await get(ref(db, PERSONAL_PATH));
+    const abierto = Object.values(snap.val()||{}).find(r=>r.estado==='abierto' && String(r.cedula)===String(e.cedula));
+    if(abierto){ toast('Este empleado ya tiene una entrada abierta'); renderPersonal(); return; }
+  }catch(err){ console.error(err); }
+  const c = cotejo(String(e.cedula), turno);
+  const datos = {
+    fecha: fechaTurno(turno), estado:'abierto',
+    cedula: String(e.cedula), nombre: e.nombre, cargo: e.cargo||'',
+    turno, programado: c.programado, cotejo: c.estado,
+    horaEntrada: nowTime(), entradaTS: serverTimestamp(), entradaLocalTS: Date.now(),
+    horaSalida:'', portero1: porteroActivo, portero2:''
+  };
+  toast('Guardando entrada...');
+  const ok = await enviarRegistro('Personal A+P', datos);
+  if(ok){ toast('✓ Entrada registrada'); setTimeout(()=>renderPersonal(), 600); }
+}
+
+function renderFormSalidaPersonal(key){
+  const r = personalCtx.abiertos.find(x=>x.key===key);
+  if(!r){ toast('Registro no encontrado'); renderListaPersonal(); return; }
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <div class="card-title">🔒 Registrar salida</div>
+      <div style="background:var(--gris);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.7">
+        <div><strong>${esc(r.nombre)}</strong>${r.cedula?' · CC '+esc(r.cedula):''}</div>
+        <div>Turno ${esc(turnoTxt(r.turno))}</div>
+        <div>Entró: ${esc(r.fecha)} · ${esc(r.horaEntrada)||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
+      </div>
+      <div class="field"><label>Hora de salida</label><div style="font-size:22px;font-weight:700">${nowTime()}</div>
+        <div style="font-size:11px;color:var(--gris3)">Se guarda la hora del servidor al presionar Registrar</div></div>
+      <div class="btn-row">
+        <button class="btn" onclick="renderListaPersonal()">✖ Cancelar</button>
+        <button class="btn btn-primary" onclick="guardarSalidaPersonal('${key}')">✓ Registrar salida</button>
+      </div>
+    </div>`;
+}
+
+async function guardarSalidaPersonal(key){
+  toast('Registrando salida...');
+  try{
+    await update(ref(db, PERSONAL_PATH + '/' + key), {
+      horaSalida: nowTime(), salidaTS: serverTimestamp(), salidaLocalTS: Date.now(),
+      portero2: porteroActivo, estado:'cerrado', _cerrado: new Date().toISOString(), _porteroCierre: porteroActivo
+    });
+    toast('✓ Salida registrada');
+    setTimeout(()=>renderPersonal(), 600);
+  }catch(err){ console.error(err); toast('✗ Error al registrar la salida', 3500); }
+}
+
 // ─── MÓDULO: BRACEROS ─────────────────────────────────────
 MODOS_AS.braceros = {
   prefijo:'br', icon:'💪', plural:'braceros',
@@ -850,7 +1069,7 @@ MODOS_AS.braceros = {
   fraseCierre:'el bracero se retire',
   campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
   filasApertura:[
-    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>fechaHoyCO()}],
     [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
     [{key:'cedula', label:'Cédula', type:'text', inputmode:'numeric'}],
     [{key:'arlInicio', label:'ARL Inicio', type:'date'},
@@ -870,7 +1089,7 @@ MODOS_AS.contratistas = {
   fraseCierre:'el contratista se retire',
   campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
   filasApertura:[
-    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>fechaHoyCO()}],
     [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
     [{key:'cedula', label:'Cédula', type:'text', inputmode:'numeric'},
      {key:'empresa', label:'Empresa', type:'text', upper:true}],
@@ -890,7 +1109,7 @@ function renderMinuta(){
     <div class="card">
       <div class="card-title">📋 Minuta de Portería</div>
       <div class="grid2">
-        <div class="field"><label>Fecha</label><input id="mn-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
+        <div class="field"><label>Fecha</label><input id="mn-fecha" type="date" value="${fechaHoyCO()}"></div>
         <div class="field"><label>Hora</label><input id="mn-hora" type="time" value="${nowTime()}"></div>
       </div>
       <div class="field"><label>Tipo de novedad</label>
@@ -929,7 +1148,7 @@ MODOS_AS.bienes = {
   fraseCierre:'se devuelva lo prestado', labelMomento:'Entregado',
   campoHoraEntrada:'horaEntrega', campoHoraSalida:'horaDevolucion', labelHoraCierre:'H. Devolución / Entrada',
   filasApertura:[
-    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>fechaHoyCO()}],
     [{key:'horaEntrega', label:'H. Entrega / Salida', type:'time', default:()=>nowTime()}],
     [{key:'nombre', label:'Nombre de quien solicita', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
     [{key:'seccion', label:'Sección / Cargo', type:'text'},
@@ -948,7 +1167,7 @@ MODOS_AS.sinpesar = {
   fraseCierre:'el producto/vehículo se retire',
   campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
   filasApertura:[
-    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>fechaHoyCO()}],
     [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
     [{key:'nombre', label:'Nombre', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'},
      {key:'documento', label:'# Documento', type:'text', inputmode:'numeric'}],
@@ -971,7 +1190,7 @@ function renderAgua(){
     <div class="card">
       <div class="card-title">💧 Lectura Contadores de Agua</div>
       <div class="grid2">
-        <div class="field"><label>Fecha</label><input id="ag-fecha" type="date" value="${new Date().toISOString().split('T')[0]}"></div>
+        <div class="field"><label>Fecha</label><input id="ag-fecha" type="date" value="${fechaHoyCO()}"></div>
         <div class="field"><label>Hora</label><input id="ag-hora" type="time" value="${nowTime()}"></div>
       </div>
       <div class="grid2">
@@ -1004,7 +1223,7 @@ MODOS_AS.funcionarios = {
   fraseCierre:'el funcionario se retire',
   campoHoraEntrada:'horaEntrada', campoHoraSalida:'horaSalida', labelHoraCierre:'H. Salida',
   filasApertura:[
-    [{key:'fecha', label:'Fecha', type:'date', default:()=>new Date().toISOString().split('T')[0]}],
+    [{key:'fecha', label:'Fecha', type:'date', default:()=>fechaHoyCO()}],
     [{key:'horaEntrada', label:'H. Entrada', type:'time', default:()=>nowTime()}],
     [{key:'nombre', label:'Nombre y apellidos', type:'text', requerido:true, msgRequerido:'Ingresa el nombre'}],
     [{key:'cedula', label:'Cédula', type:'text', inputmode:'numeric'},
@@ -1131,7 +1350,10 @@ async function guardarFilaHistorial(key){
   const datos = {};
   mod.cols.forEach(c=>{ datos[c[0]] = (document.getElementById('hin-'+c[0]+'-'+key)?.value||'').trim(); });
   try{
+    // Conserva los campos que no se muestran en la tabla (p. ej. entradaTS/salidaTS y revisiones de TH)
+    const {key:_k, ...resto} = original;
     await set(ref(db, 'porteria/' + mod.nombre.replace(/\s+/g,'') + '/' + key), {
+      ...resto,
       ...datos,
       _creado: original._creado || new Date().toISOString(),
       _portero: original._portero || porteroActivo,
@@ -1192,6 +1414,16 @@ async function descargarExcel(){
   }
 }
 
+// ─── MÓDULO: CONTROL DE HORAS (Talento Humano y Contabilidad) ─
+// El código vive en control-horas.js y motor.js; se carga solo al entrar.
+async function renderControlHoras(){
+  document.getElementById('content').innerHTML = '<div class="loading"><div class="spinner"></div>Cargando Control de Horas...</div>';
+  try{
+    const m = await import('./control-horas.js');
+    m.montar(document.getElementById('content'), db);
+  }catch(e){ console.error(e); toast('✗ No se pudo cargar Control de Horas', 3500); }
+}
+
 // ─── EXPONER FUNCIONES USADAS EN onclick="" ───────────────
 Object.assign(window, {
   iniciarSesion, cerrarSesion, volverAtras,
@@ -1199,6 +1431,8 @@ Object.assign(window, {
   renderFormCierreCargue, guardarCierreCargue,
   renderModAbierto, renderListaAbiertos, renderFormAperturaAS, guardarAperturaAS, eliminarAperturaAS,
   renderFormCierreAS, guardarCierreAS,
+  renderPersonal, renderListaPersonal, renderFormEntradaPersonal, filtrarEmpleadosPersonal, seleccionarEmpleadoPersonal,
+  actualizarCotejoPersonal, guardarEntradaPersonal, renderFormSalidaPersonal, guardarSalidaPersonal,
   guardarMinuta, guardarAgua, guardarDocumento,
   cargarHistorial, descargarExcel,
   renderTablaHistorial, editarFilaHistorial, guardarFilaHistorial, eliminarFilaHistorial
