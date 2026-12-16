@@ -13,16 +13,18 @@ let db = null;   // la entrega Portería al montar el módulo
 // Rutas en Firebase
 const P_EMP = 'porteria/ControlHoras/empleados';
 const P_PROG = 'porteria/ControlHoras/programacion';
-const P_ALIAS = 'porteria/ControlHoras/alias';
-const P_PAPELERA = 'porteria/ControlHoras/papelera';
-const P_PROCESOS = 'porteria/ControlHoras/procesos';   // resumen por día que muestra el calendario del APu   // registros borrados (copia con motivo)   // nombre como lo escribe producción → cédula
+const P_ALIAS = 'porteria/ControlHoras/alias';         // nombre como lo escribe producción → cédula
+const P_PAPELERA = 'porteria/ControlHoras/papelera';   // registros borrados (copia con motivo)
+const P_PROCESOS = 'porteria/ControlHoras/procesos';   // resumen por día que muestra el calendario del APu
+const P_PORTEROS = 'porteria/ControlHoras/porteros';   // PIN de cada portero (salt + SHA-256), lo asigna TH
 const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
 
-// Acceso del borrador. Cambiar el PIN antes de producción y proteger las rutas con reglas de Firebase.
-const PIN_ACCESO = '2026';
+// Acceso: solo con la sesión del APu (hub) de Talento Humano, Contabilidad, Administración o SST
+const ROLES = ['talento','contabilidad','admin','sst'];
+const PORTEROS = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
 const AREAS = ['PRODUCCIÓN','LABORATORIO','RECIBO','LOGÍSTICA','MANTENIMIENTO','PORTERÍA','SERVICIOS GENERALES','ADMINISTRACIÓN'];
 
-const S = { usuario: sessionStorage.getItem('apu_horas_user') || '', tab: 'revision',
+const S = { usuario: '', rol: '', tab: 'revision',
   empleados: {}, desde: '', hasta: '', marcaciones: [], programacion: {}, liq: null,
   semana: '', area: '', soloAlertas: false, buscar: '' };
 
@@ -47,23 +49,18 @@ const alertaBadge = a => {
 };
 
 // ─── acceso ────────────────────────────────────────────────
-function renderLogin(){
+function renderSinAcceso(){
   $('ch-content').innerHTML = `
-    <div class="card" style="max-width:420px;margin:40px auto">
-      <div class="card-title">Ingreso — Talento Humano y Contabilidad</div>
-      <div class="field"><label>Tu nombre</label><input id="lg-nombre" placeholder="Nombre y apellido"></div>
-      <div class="field"><label>PIN</label><input id="lg-pin" type="password" inputmode="numeric"></div>
-      <button class="btn btn-primary" style="width:100%" onclick="CH.ingresar()">Ingresar</button>
+    <div class="card" style="max-width:460px;margin:40px auto;text-align:center">
+      <div class="card-title">Acceso restringido</div>
+      <p style="font-size:14px;line-height:1.6;margin-bottom:12px">Control de Horas es para Talento Humano, Contabilidad, Administración y SST.
+        Ingresa al APu con tu usuario y entra a Portería desde allí.</p>
+      <a class="btn btn-primary" href="https://sgvalenpro-pixel.github.io/alenpro-hub/">Ir al APu</a>
     </div>`;
-}
-function ingresar(){
-  const n = $('lg-nombre').value.trim(), p = $('lg-pin').value.trim();
-  if(!n){ toast('Escribe tu nombre'); return; }
-  if(p !== PIN_ACCESO){ toast('PIN incorrecto'); return; }
-  S.usuario = n.toUpperCase(); sessionStorage.setItem('apu_horas_user', S.usuario); iniciar();
 }
 async function iniciar(){
   $('ch-usuario').textContent = S.usuario; $('ch-tabs').style.display = 'flex';
+  document.querySelectorAll('.ch-tab[data-tab=porteros]').forEach(b=>b.style.display = S.rol==='talento' ? '' : 'none');
   const q = quincenaPorDefecto(); S.desde = S.desde || q.desde; S.hasta = S.hasta || q.hasta;
   S.semana = S.semana || lunesDe(hoy());
   await cargarEmpleados();
@@ -76,7 +73,8 @@ async function cargarEmpleados(){
 function irA(tab){
   S.tab = tab;
   document.querySelectorAll('.ch-tab').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
-  ({ revision: renderRevision, liquidacion: renderLiquidacion, programacion: renderProgramacion, empleados: renderEmpleados })[tab]();
+  if(tab==='porteros' && S.rol!=='talento'){ tab = S.tab = 'revision'; }
+  ({ revision: renderRevision, liquidacion: renderLiquidacion, programacion: renderProgramacion, empleados: renderEmpleados, porteros: renderPorteros })[tab]();
 }
 
 // ═══ EMPLEADOS ═════════════════════════════════════════════
@@ -172,6 +170,44 @@ async function importarEmpleados(input){
     Object.assign(S.empleados, upd); toast(`✓ ${n} empleados importados`); renderEmpleados();
   }catch(e){ console.error(e); toast('✗ No se pudo leer el archivo', 3500); }
   input.value = '';
+}
+
+// ═══ PORTEROS (solo Talento Humano) ═══════════════════════
+const idPortero = n => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+async function sha256Hex(txt){
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function renderPorteros(){
+  $('ch-content').innerHTML = '<div class="loading">Cargando porteros...</div>';
+  let regs = {};
+  try{ regs = (await get(ref(db, P_PORTEROS))).val() || {}; }catch(e){ console.error(e); toast('✗ No se pudo leer la lista de porteros', 3500); }
+  const fecha = ts => ts ? new Date(ts - 5*3600*1000).toISOString().slice(0,16).replace('T',' ') : '';
+  $('ch-content').innerHTML = `
+    <div class="card card-dark"><strong>PIN de los porteros</strong>
+      Cada portero entra a Portería con su nombre y este PIN de 4 dígitos. Se guarda cifrado: si alguien lo olvida, asígnale uno nuevo.</div>
+    <div class="table-wrap" style="max-height:none"><table class="t"><thead><tr><th>Portero</th><th>Estado</th><th>Nuevo PIN</th><th>Confirmar</th><th></th></tr></thead><tbody>
+    ${PORTEROS.map(n=>{ const id = idPortero(n), r = regs[id];
+      return `<tr><td><strong>${esc(n)}</strong></td>
+        <td>${r?.hash ? `<span class="badge b-ok">PIN asignado</span><div class="muted">${esc(r.asignadoPor||'')} · ${esc(fecha(r.ts))}</div>` : '<span class="badge b-err">Sin PIN — no puede ingresar</span>'}</td>
+        <td><input id="pin1-${id}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px"></td>
+        <td><input id="pin2-${id}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px"></td>
+        <td><button class="btn btn-sm btn-primary" onclick="CH.asignarPin('${esc(n)}')">${r?.hash?'Cambiar PIN':'Asignar PIN'}</button></td></tr>`; }).join('')}
+    </tbody></table></div>
+    <p class="muted" style="margin-top:8px">Entrégale el PIN a cada portero en persona. Tras 5 intentos fallidos, Portería bloquea el ingreso por 5 minutos en ese equipo.</p>`;
+}
+async function asignarPin(nombre){
+  if(S.rol!=='talento'){ toast('Solo Talento Humano asigna PIN'); return; }
+  const id = idPortero(nombre);
+  const a = $('pin1-'+id).value.trim(), b = $('pin2-'+id).value.trim();
+  if(!/^\d{4}$/.test(a)){ toast('El PIN debe tener 4 dígitos'); return; }
+  if(a!==b){ toast('Los dos PIN no coinciden'); return; }
+  if(/^(\d)\1{3}$/.test(a) || ['1234','4321','0123','9876'].includes(a)){ toast('Ese PIN es muy fácil de adivinar; usa otro'); return; }
+  const salt = Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x=>x.toString(16).padStart(2,'0')).join('');
+  try{
+    await set(ref(db, `${P_PORTEROS}/${id}`), { nombre, salt, hash: await sha256Hex(salt + ':' + a), asignadoPor: S.usuario, ts: Date.now() });
+    toast(`✓ PIN de ${nombre} guardado`); renderPorteros();
+  }catch(e){ console.error(e); toast('✗ No se pudo guardar el PIN', 3500); }
 }
 
 // ═══ PROGRAMACIÓN ══════════════════════════════════════════
@@ -683,7 +719,7 @@ function descargarRegistroExtras(){
   XLSX.writeFile(wb, `Registro_horas_extra_${S.desde}_a_${S.hasta}.xlsx`);
 }
 
-window.CH = { ingresar, irA, formEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
+window.CH = { irA, asignarPin, formEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
   cambiarSemana, copiarSemanaAnterior, guardarProgramacion,
   abrirImportador, impHoja, impFechas, impTurno, impSel, cancelarImportacion, guardarImportacion, dibujarProgramacion, progEdit,
   cambiarPeriodo, renderRevision, actualizar, formBorrar, borrar, descargarRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,
@@ -718,7 +754,7 @@ const CSS = `
 .ch .chk input,.ch-modal .chk input{width:auto}`;
 
 /** Monta el módulo dentro de Portería. el = contenedor, dbPorteria = instancia de Firebase de Portería */
-export function montar(el, dbPorteria){
+export function montar(el, dbPorteria, sesion){
   db = dbPorteria;
   if(!document.getElementById('ch-css')){ const s=document.createElement('style'); s.id='ch-css'; s.textContent=CSS; document.head.appendChild(s); }
   if(!document.getElementById('ch-modal')){ const m=document.createElement('div'); m.id='ch-modal'; m.className='ch-modal'; document.body.appendChild(m); }
@@ -731,8 +767,10 @@ export function montar(el, dbPorteria){
       <button class="ch-tab" data-tab="liquidacion" onclick="CH.irA('liquidacion')">Liquidación SIESA</button>
       <button class="ch-tab" data-tab="programacion" onclick="CH.irA('programacion')">Programación</button>
       <button class="ch-tab" data-tab="empleados" onclick="CH.irA('empleados')">Empleados</button>
+      <button class="ch-tab" data-tab="porteros" onclick="CH.irA('porteros')" style="display:none">Porteros (PIN)</button>
     </div>
     <div id="ch-content"></div></div>`;
   S.liq = null;   // recarga datos al volver al módulo
-  if(S.usuario) iniciar(); else renderLogin();
+  if(sesion && ROLES.includes(sesion.rol)){ S.usuario = sesion.usuario; S.rol = sesion.rol; iniciar(); }
+  else renderSinAcceso();
 }
