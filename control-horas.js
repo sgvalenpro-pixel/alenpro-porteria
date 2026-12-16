@@ -13,7 +13,8 @@ let db = null;   // la entrega Portería al montar el módulo
 // Rutas en Firebase
 const P_EMP = 'porteria/ControlHoras/empleados';
 const P_PROG = 'porteria/ControlHoras/programacion';
-const P_ALIAS = 'porteria/ControlHoras/alias';   // nombre como lo escribe producción → cédula
+const P_ALIAS = 'porteria/ControlHoras/alias';
+const P_PAPELERA = 'porteria/ControlHoras/papelera';   // registros borrados (copia con motivo)   // nombre como lo escribe producción → cédula
 const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
 
 // Acceso del borrador. Cambiar el PIN antes de producción y proteger las rutas con reglas de Firebase.
@@ -22,7 +23,7 @@ const AREAS = ['PRODUCCIÓN','LABORATORIO','RECIBO','LOGÍSTICA','MANTENIMIENTO'
 
 const S = { usuario: sessionStorage.getItem('apu_horas_user') || '', tab: 'revision',
   empleados: {}, desde: '', hasta: '', marcaciones: [], programacion: {}, liq: null,
-  semana: '', area: '', soloAlertas: true, buscar: '' };
+  semana: '', area: '', soloAlertas: false, buscar: '' };
 
 // ─── utilidades ────────────────────────────────────────────
 const $ = id => document.getElementById(id);
@@ -36,7 +37,8 @@ const diaSem = f => { const [y,m,d]=f.split('-').map(Number); return DIAS[new Da
 const num = v => v ? String(Math.round(v*100)/100).replace('.',',') : '';
 function rangoFechas(a,b){ const out=[]; for(let f=a; f<=b; f=M.sumarDias(f,1)) out.push(f); return out; }
 function lunesDe(f){ const [y,m,d]=f.split('-').map(Number); const dow=new Date(Date.UTC(y,m-1,d)).getUTCDay(); return M.sumarDias(f, dow===0?-6:1-dow); }
-function quincenaPorDefecto(){ const h=hoy(); return { desde: M.sumarDias(h,-15), hasta: M.sumarDias(h,-1) }; }
+// Por defecto: los últimos 15 días incluyendo hoy
+function quincenaPorDefecto(){ const h=hoy(); return { desde: M.sumarDias(h,-14), hasta: h }; }
 function edad(fn){ if(!fn) return ''; const [y,m,d]=fn.split('-').map(Number); const [Y,Mo,D]=hoy().split('-').map(Number); return Y-y-((Mo<m||(Mo===m&&D<d))?1:0); }
 const alertaBadge = a => {
   const err = ['SIN_SALIDA','AUSENTE','SALIDA_ANTES_DE_ENTRADA','TURNO_DESCONOCIDO','EXTRA_SOBRE_LIMITE'];
@@ -399,21 +401,47 @@ async function renderRevision(){
     if(S.buscar && !nombre.includes(S.buscar.toUpperCase()) && !String(f.m.cedula).includes(S.buscar)) return false;
     return !S.soloAlertas || f.r.alertas.length;
   });
-  const conAlerta = S.liq.filas.filter(f=>f.r.alertas.length).length;
+  const todas = S.liq.filas;
+  const marc = todas.filter(f=>f.tipo==='marcacion');
+  const sumar = (fs, cods) => fs.reduce((t,f)=>t + cods.reduce((u,c)=>u+(f.horas[c]||0),0), 0);
+  const tot = {
+    registros: marc.length,
+    enPlanta: marc.filter(f=>f.r.alertas.includes('SIN_SALIDA')).length,
+    ord: sumar(marc, ['001','002','010','015']),
+    ext: sumar(marc, ['006','007','008','009']),
+    pend: marc.filter(f=>(f.r.pendienteAntesMin||0)+(f.r.pendienteDespuesMin||0)>0).length,
+    aus: todas.filter(f=>f.tipo==='ausencia').length,
+    alertas: todas.filter(f=>f.r.alertas.length).length,
+  };
+  const kpi = (v, l) => `<div style="background:var(--gris);border-radius:8px;padding:8px 12px;min-width:110px"><div style="font-size:20px;font-weight:700">${v}</div><div class="muted">${l}</div></div>`;
+  // Agrupar por día, del más reciente al más antiguo
+  const dias = [...new Set(filas.map(f=>f.m.fecha))].sort().reverse();
+  const cuerpo = dias.map(d=>{
+    const fd = filas.filter(f=>f.m.fecha===d);
+    return `<tr><td colspan="12" style="background:var(--negro);color:var(--amarillo);font-weight:700">${diaSem(d)} ${fechaCorta(d)}${M.esDominicalOFestivo(d)?' ★ dominical/festivo':''}
+      <span style="color:#aaa;font-weight:400"> · ${fd.filter(f=>f.tipo==='marcacion').length} registros</span></td></tr>` + fd.map(filaRevision).join('');
+  }).join('');
   $('ch-content').innerHTML = `
-    <div class="card card-dark"><strong>Revisión de marcaciones</strong>
-      ${S.liq.filas.length} registros del ${fechaCorta(S.desde)} al ${fechaCorta(S.hasta)} · ${conAlerta} con alertas. Aprueba extras, marca novedades de 12 h y corrige marcaciones; cada cambio queda con tu nombre.</div>
+    <div class="card card-dark"><strong>Registros de entrada y salida</strong>
+      Del ${fechaCorta(S.desde)} al ${fechaCorta(S.hasta)}. Aquí TH revisa lo que registró portería, aprueba extras, corrige o borra, y después pasa a Liquidación SIESA.</div>
     <div class="toolbar">${barraPeriodo('revision')}
+      <button class="btn" onclick="CH.actualizar()">↻ Actualizar</button>
       <div class="field"><label>Buscar</label><input id="rv-b" value="${esc(S.buscar)}" placeholder="Nombre o cédula" onchange="CH.S.buscar=this.value;CH.renderRevision()"></div>
       <label class="chk"><input type="checkbox" ${S.soloAlertas?'checked':''} onchange="CH.S.soloAlertas=this.checked;CH.renderRevision()"> Solo con alertas</label>
       <button class="btn" onclick="CH.formMarcacionManual()">+ Marcación manual</button>
+      <button class="btn" onclick="CH.descargarRevision()">Excel de registros</button>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      ${kpi(tot.registros,'registros')}${kpi(tot.enPlanta,'en planta (sin salida)')}${kpi(num(tot.ord)||0,'horas ordinarias')}${kpi(num(tot.ext)||0,'horas extra aprobadas')}${kpi(tot.pend,'con extra por aprobar')}${kpi(tot.aus,'ausencias')}
     </div>
     ${filas.length ? `<div class="table-wrap"><table class="t"><thead><tr>
-      <th>Fecha</th><th>Empleado</th><th>Prog.</th><th>Turno</th><th>Entrada</th><th>Salida</th>
+      <th>Fecha</th><th>Empleado</th><th>Prog.</th><th>Turno</th><th>Entrada</th><th>Salida</th><th>Trabajado</th>
       <th>Ord.</th><th>Extra</th><th>Por aprobar</th><th>Alertas</th><th>Acciones</th></tr></thead><tbody>
-      ${filas.map(filaRevision).join('')}</tbody></table></div>`
+      ${cuerpo}</tbody></table></div>`
       : `<div class="loading">${S.soloAlertas?'No hay registros con alertas en el período.':'No hay registros en el período.'}</div>`}`;
 }
+async function actualizar(){ await cargarPeriodo(); irA(S.tab); }
+const durTxt = min => min==null ? '' : `${Math.floor(min/60)}:${String(min%60).padStart(2,'0')}`;
 function filaRevision(f){
   const m = f.m, ef = f.efectiva || m, r = f.r, h = f.horas;
   const ord = (h['001']||0)+(h['002']||0)+(h['010']||0)+(h['015']||0);
@@ -421,7 +449,8 @@ function filaRevision(f){
   const pend = (r.pendienteAntesMin||0)+(r.pendienteDespuesMin||0);
   const corr = m.correccion ? ' <span class="badge b-warn" title="'+esc(m.correccion.motivo||'')+'">corregida</span>' : '';
   if(f.tipo==='ausencia') return `<tr><td>${diaSem(m.fecha)} ${fechaCorta(m.fecha)}</td><td>${esc(f.emp.nombre||m.cedula)}<div class="muted">${esc(m.cedula)}</div></td>
-    <td>${esc(f.prog)}</td><td colspan="7">${r.alertas.map(alertaBadge).join('')}</td><td></td></tr>`;
+    <td>${esc(f.prog)}</td><td colspan="8">${r.alertas.map(alertaBadge).join('')}</td><td></td></tr>`;
+  const trab = ef.entradaTS && ef.salidaTS ? Math.round((ef.salidaTS-ef.entradaTS)/60000) : null;
   return `<tr>
     <td>${diaSem(m.fecha)} ${fechaCorta(m.fecha)}${M.esDominicalOFestivo(m.fecha)?' ★':''}</td>
     <td>${esc(f.emp.nombre||m.nombre)}<div class="muted">${esc(m.cedula)}</div></td>
@@ -429,6 +458,7 @@ function filaRevision(f){
     <td>${esc(m.turno)}${m.novedad?`<div><span class="badge b-warn">${esc(m.novedad)}</span></div>`:''}</td>
     <td>${hhmm(ef.entradaTS)}${corr}</td>
     <td>${hhmm(ef.salidaTS)}${ef.salidaTS && M.partesLocales(ef.salidaTS).fecha!==m.fecha?' <span class="muted">+1</span>':''}</td>
+    <td class="n">${trab!=null?durTxt(trab):'<span class="badge b-warn">en planta</span>'}</td>
     <td class="n">${num(ord)}</td><td class="n">${num(ext)}</td>
     <td>${r.pendienteAntesMin?`<label class="chk"><input type="checkbox" onchange="CH.aprobar('${m.key}','aprobadoAntes',this.checked)"> ${r.pendienteAntesMin} min antes</label>`:''}
         ${r.pendienteDespuesMin?`<label class="chk"><input type="checkbox" onchange="CH.aprobar('${m.key}','aprobadoDespues',this.checked)"> ${r.pendienteDespuesMin} min después</label>`:''}
@@ -440,7 +470,8 @@ function filaRevision(f){
       <select onchange="CH.marcarNovedad('${m.key}', this.value)" title="Novedad de 12 h">
         <option value="">Sin novedad</option>${Object.entries(M.NOVEDADES).map(([k,v])=>`<option value="${k}" ${m.novedad===k?'selected':''}>${esc(v.nombre)}</option>`).join('')}
       </select>
-      <button class="btn btn-sm" onclick="CH.formCorreccion('${m.key}')">Corregir</button></td>
+      <button class="btn btn-sm" onclick="CH.formCorreccion('${m.key}')">Corregir</button>
+      <button class="btn btn-sm" title="Borrar registro" onclick="CH.formBorrar('${m.key}')">🗑️</button></td>
   </tr>`;
 }
 async function guardarEnMarcacion(key, cambios, msg){
@@ -510,6 +541,54 @@ async function guardarMarcacionManual(){
     origen: 'MANUAL_TH', motivoManual: motivo, portero1: '', portero2: '', _creado: new Date().toISOString(), _portero: S.usuario };
   try{ const r = push(ref(db, P_MARC)); await set(r, reg); S.marcaciones.push({ key: r.key, ...reg }); recalcular(); cerrarModal(); toast('✓ Marcación agregada'); renderRevision(); }
   catch(err){ console.error(err); toast('✗ No se pudo guardar', 3500); }
+}
+
+// ─── Borrado (no edición) con motivo; queda copia en la papelera ─
+function formBorrar(key){
+  const m = S.marcaciones.find(x=>x.key===key); if(!m) return;
+  const ef = { ...m, ...(m.correccion||{}) };
+  $('ch-modal').innerHTML = `<div class="modal-bg"><div class="modal">
+    <div class="card-title">🗑️ Borrar registro</div>
+    <p style="font-size:14px;line-height:1.6;margin-bottom:10px"><strong>${esc(m.nombre)}</strong> · CC ${esc(m.cedula)}<br>
+      ${esc(m.fecha)} · Turno ${esc(m.turno)} · Entrada ${hhmm(ef.entradaTS)} · Salida ${hhmm(ef.salidaTS)}</p>
+    <div class="field"><label>Motivo (obligatorio)</label><input id="br-m" placeholder="Ej.: registro duplicado"></div>
+    <p class="muted" style="margin-bottom:10px">El registro deja de contar para horas y nómina. Queda una copia con tu nombre y el motivo.</p>
+    <div class="toolbar" style="justify-content:flex-end"><button class="btn" onclick="CH.cerrarModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="CH.borrar('${key}')">Borrar</button></div>
+  </div></div>`;
+  $('br-m').focus();
+}
+async function borrar(key){
+  const motivo = $('br-m').value.trim(); if(!motivo){ toast('Escribe el motivo'); return; }
+  try{
+    const actual = (await get(ref(db, `${P_MARC}/${key}`))).val();
+    if(actual){
+      await set(ref(db, `${P_PAPELERA}/${key}`), { ...actual, _origen: P_MARC, _borradoPor: S.usuario, _borradoTS: Date.now(), _motivoBorrado: motivo });
+      await set(ref(db, `${P_MARC}/${key}`), null);
+    }
+    S.marcaciones = S.marcaciones.filter(x=>x.key!==key);
+    recalcular(); cerrarModal(); toast('✓ Registro borrado'); renderRevision();
+  }catch(e){ console.error(e); toast('✗ No se pudo borrar', 3500); }
+}
+function descargarRevision(){
+  const filas = S.liq.filas;
+  const aoa = [
+    ['REGISTROS DE ENTRADA Y SALIDA — ALIMENTO ENERGÉTICO PROTEICO S.A.S.'],
+    [`Período ${S.desde} a ${S.hasta} · generado por ${S.usuario}`],
+    ['Fecha','Cédula','Nombre','Cargo','Turno programado','Turno registrado','Novedad','Entrada','Salida','Horas trabajadas',
+     ...M.CONCEPTOS.map(c=>c.cod+' '+c.nombre),'Extra por aprobar (min)','Alertas','Corrección','Revisó'],
+    ...filas.map(f=>{ const m=f.m, ef=f.efectiva||m, r=f.r;
+      const trab = ef.entradaTS && ef.salidaTS ? Math.round((ef.salidaTS-ef.entradaTS)/60000) : null;
+      return [m.fecha, m.cedula, f.emp.nombre||m.nombre||'', f.emp.cargo||m.cargo||'', f.prog||'', f.tipo==='ausencia'?'':m.turno, m.novedad||'',
+        f.tipo==='ausencia'?'':hhmm(ef.entradaTS), f.tipo==='ausencia'?'':hhmm(ef.salidaTS), trab!=null?Math.round(trab/60*100)/100:'',
+        ...M.CONCEPTOS.map(c=>f.horas[c.cod]||0), (r.pendienteAntesMin||0)+(r.pendienteDespuesMin||0),
+        r.alertas.map(a=>M.TEXTO_ALERTA[a]||a).join(', '), m.correccion?.motivo||'', m._revisadoPor||''];
+    })
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa); estiloEncabezado(ws, [2], aoa[2].length);
+  ws['!cols'] = aoa[2].map((h,i)=>({wch: i===2?34:i>=10&&i<19?10:14}));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Registros');
+  XLSX.writeFile(wb, `Registros_personal_${S.desde}_a_${S.hasta}.xlsx`);
 }
 
 // ═══ LIQUIDACIÓN ═══════════════════════════════════════════
@@ -602,7 +681,7 @@ function descargarRegistroExtras(){
 window.CH = { ingresar, irA, formEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
   cambiarSemana, copiarSemanaAnterior, guardarProgramacion,
   abrirImportador, impHoja, impFechas, impTurno, impSel, cancelarImportacion, guardarImportacion, dibujarProgramacion, progEdit,
-  cambiarPeriodo, renderRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,
+  cambiarPeriodo, renderRevision, actualizar, formBorrar, borrar, descargarRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,
   formMarcacionManual, guardarMarcacionManual, descargarHoras, descargarNMBATCH, descargarRegistroExtras, S };
 
 

@@ -65,6 +65,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
 .btn-block{width:100%;margin-top:8px}
 .btn-row{display:flex;gap:8px;margin-top:4px}
 .btn-row .btn{flex:1}
+.btn-sm{padding:6px 10px;font-size:13px}
 
 /* TOAST */
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--negro);color:var(--blanco);padding:10px 20px;border-radius:100px;font-size:13px;font-weight:500;z-index:200;opacity:0;transition:all .25s;pointer-events:none;white-space:nowrap}
@@ -873,7 +874,7 @@ const turnoTxt1 = t => { const x = TURNOS_PERSONAL.find(r=>r[0]===t); return x ?
 const turnoTxt = t => partesTurno(t).map(turnoTxt1).join(' y ') || '—';
 function codigoTurnoP(ini, fin){ const x = TURNOS_PERSONAL.find(r=>r[1]===ini && r[2]===fin); return x ? x[0] : `${ini}-${fin}`; }
 function iniTurno(t){ const x = TURNOS_PERSONAL.find(r=>r[0]===t); const m = /^(\d{2}):\d{2}-/.exec(t||''); return x ? Number(x[1].slice(0,2)) : m ? Number(m[1]) : 0; }
-let personalCtx = { empleados:{}, abiertos:[], hoy:[], prog:{}, progAyer:{}, sel:null };
+let personalCtx = { empleados:{}, abiertos:[], hoy:[], cerrados:[], prog:{}, progAyer:{}, sel:null };
 
 function horaCO(){ return Number(new Date(Date.now()-5*3600*1000).toISOString().slice(11,13)); }
 // Fecha del turno: un turno nocturno registrado después de medianoche pertenece al día anterior
@@ -902,6 +903,10 @@ async function renderPersonal(){
     const regs = Object.entries(r.val()||{}).map(([key,v])=>({key,...v}));
     personalCtx.abiertos = regs.filter(x=>x.estado==='abierto').sort((a,b)=>(a._creado||'').localeCompare(b._creado||''));
     personalCtx.hoy = regs.filter(x=>x.fecha===hoy);
+    // Salidas registradas hoy (incluye turnos de noche que entraron ayer)
+    personalCtx.cerrados = regs.filter(x=>x.estado==='cerrado' && x.cedula &&
+        (x.fecha===hoy || (x._cerrado && fechaHoyCO(Date.parse(x._cerrado))===hoy)))
+      .sort((a,b)=>(b._cerrado||'').localeCompare(a._cerrado||''));
     personalCtx.prog = p.val() || {};
     personalCtx.progAyer = pa.val() || {};
   }catch(err){ console.error(err); toast('✗ Error al cargar el personal', 3500); }
@@ -922,8 +927,12 @@ function renderListaPersonal(){
         </div>
         <span class="badge ${r.cotejo==='OK'?'badge-ok':r.cotejo?'badge-warn':'badge-warn'}" style="flex-shrink:0">${r.cotejo==='OK'?'EN TURNO':r.cotejo==='OTRO_TURNO'?'OTRO TURNO':r.cotejo?'NO PROGRAMADO':'EN CURSO'}</span>
       </div>
-      <button class="btn btn-primary btn-block" style="margin-top:10px" onclick="renderFormSalidaPersonal('${r.key}')">🔒 Registrar salida</button>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="btn" style="flex:0 0 auto" onclick="formBorrarPersonal('${r.key}')">🗑️</button>
+        <button class="btn btn-primary" onclick="renderFormSalidaPersonal('${r.key}')">🔒 Registrar salida</button>
+      </div>
     </div>`).join('') : '<div class="loading">No hay personal en planta</div>';
+  const cerrados = personalCtx.cerrados;
 
   const yaEntraron = new Set([...hoy.map(x=>x.cedula), ...abiertos.map(x=>x.cedula)]);
   const pendientes = Object.entries(prog).filter(([ced,p])=>p && p.turno && p.turno!=='DESC' && !yaEntraron.has(ced))
@@ -939,8 +948,60 @@ function renderListaPersonal(){
     ${filas}
     ${pendientes.length ? `<div class="card">
       <div class="card-title">Programados hoy que no han ingresado (${pendientes.length})</div>
-      ${pendientes.map(p=>`<div style="display:flex;justify-content:space-between;font-size:13px;padding:5px 0;border-bottom:1px solid var(--gris2)"><span>${esc(p.nombre)}</span><span style="color:var(--gris3)">${esc(p.turno)}</span></div>`).join('')}
+      ${pendientes.map(p=>`<div style="display:flex;justify-content:space-between;font-size:13px;padding:5px 0;border-bottom:1px solid var(--gris2)"><span>${esc(p.nombre)}</span><span style="color:var(--gris3)">${esc(turnoTxt(p.turno))}</span></div>`).join('')}
+    </div>` : ''}
+    ${cerrados.length ? `<div class="card">
+      <div class="card-title">Salidas registradas hoy (${cerrados.length})</div>
+      ${cerrados.map(r=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--gris2)">
+        <div style="font-size:13px;line-height:1.5"><strong>${esc(r.nombre)}</strong><br>
+          <span style="color:var(--gris3)">Turno ${esc(turnoTxt(r.turno))} · ${esc(r.horaEntrada)||'—'} → ${esc(r.horaSalida)||'—'} · ${horasTrabajadas(r)}</span></div>
+        <button class="btn btn-sm" style="flex-shrink:0" onclick="formBorrarPersonal('${r.key}')">🗑️</button></div>`).join('')}
+      <div style="font-size:11px;color:var(--gris3);margin-top:6px">Talento Humano revisa y liquida estos registros en ⏱ Control de Horas.</div>
     </div>` : ''}`;
+}
+
+function horasTrabajadas(r){
+  let min = null;
+  if(typeof r.entradaTS==='number' && typeof r.salidaTS==='number') min = Math.round((r.salidaTS - r.entradaTS)/60000);
+  else if(r.horaEntrada && r.horaSalida){ const a=r.horaEntrada.split(':').map(Number), b=r.horaSalida.split(':').map(Number); min = (b[0]*60+b[1]) - (a[0]*60+a[1]); if(min<0) min += 1440; }
+  if(min===null) return '';
+  return `${Math.floor(min/60)} h ${String(min%60).padStart(2,'0')} min`;
+}
+
+// ─── Borrado de registros de personal (queda copia en la papelera de Control de Horas) ──
+function formBorrarPersonal(key){
+  const r = [...personalCtx.abiertos, ...personalCtx.cerrados].find(x=>x.key===key);
+  if(!r){ toast('Registro no encontrado'); return; }
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <div class="card-title">🗑️ Borrar registro</div>
+      <div style="background:var(--gris);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.7">
+        <div><strong>${esc(r.nombre)}</strong>${r.cedula?' · CC '+esc(r.cedula):''}</div>
+        <div>Turno ${esc(turnoTxt(r.turno))} · Entrada ${esc(r.fecha)} ${esc(r.horaEntrada)||'—'}${r.horaSalida?' · Salida '+esc(r.horaSalida):''}</div>
+      </div>
+      <div class="field"><label>Motivo del borrado (obligatorio)</label>
+        <input id="bp-motivo" placeholder="Ej.: se registró a la persona equivocada"></div>
+      <div style="font-size:12px;color:var(--gris3);margin-bottom:10px">El registro deja de contar para horas y nómina. Queda una copia con tu nombre y el motivo.</div>
+      <div class="btn-row">
+        <button class="btn" onclick="renderListaPersonal()">✖ Cancelar</button>
+        <button class="btn btn-primary" onclick="borrarRegistroPersonal('${key}')">🗑️ Borrar</button>
+      </div>
+    </div>`;
+  document.getElementById('bp-motivo').focus();
+}
+async function borrarRegistroPersonal(key){
+  const motivo = inp('bp-motivo');
+  if(!motivo){ toast('Escribe el motivo del borrado'); return; }
+  try{
+    const snap = await get(ref(db, PERSONAL_PATH + '/' + key));
+    const r = snap.val();
+    if(!r){ toast('El registro ya no existe'); renderPersonal(); return; }
+    await set(ref(db, 'porteria/ControlHoras/papelera/' + key), { ...r, _origen: PERSONAL_PATH,
+      _borradoPor: porteroActivo || 'PORTERÍA', _borradoTS: Date.now(), _motivoBorrado: motivo });
+    await remove(ref(db, PERSONAL_PATH + '/' + key));
+    toast('✓ Registro borrado');
+    setTimeout(()=>renderPersonal(), 500);
+  }catch(err){ console.error(err); toast('✗ No se pudo borrar', 3500); }
 }
 
 function renderFormEntradaPersonal(){
@@ -1455,6 +1516,7 @@ Object.assign(window, {
   renderFormCierreAS, guardarCierreAS,
   renderPersonal, renderListaPersonal, renderFormEntradaPersonal, filtrarEmpleadosPersonal, seleccionarEmpleadoPersonal,
   actualizarCotejoPersonal, guardarEntradaPersonal, renderFormSalidaPersonal, guardarSalidaPersonal,
+  formBorrarPersonal, borrarRegistroPersonal,
   guardarMinuta, guardarAgua, guardarDocumento,
   cargarHistorial, descargarExcel,
   renderTablaHistorial, editarFilaHistorial, guardarFilaHistorial, eliminarFilaHistorial
