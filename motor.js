@@ -21,6 +21,29 @@ export const TURNOS = {
 };
 export const TURNOS_ORDEN = ['6-1', '1-8', '8-3', '10-5', '2-10', '10-6', '6-2', '8-12', '2-4'];
 
+/** Código de turno para un horario: el de la lista si existe ('6-1'), si no 'HH:MM-HH:MM' */
+export function codigoTurno(ini, fin) {
+  const f = h => { const [a, b] = String(h).split(':'); return `${String(+a).padStart(2, '0')}:${b}`; };
+  ini = f(ini); fin = f(fin);
+  const k = Object.keys(TURNOS).find(c => TURNOS[c].ini === ini && TURNOS[c].fin === fin);
+  return k || `${ini}-${fin}`;
+}
+/** Definición {ini, fin, nombre} de un código: de la lista o un horario 'HH:MM-HH:MM' */
+export function definicionTurno(codigo) {
+  if (TURNOS[codigo]) return TURNOS[codigo];
+  const m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(String(codigo || ''));
+  return m ? { ini: m[1], fin: m[2], nombre: `${m[1]}–${m[2]}` } : null;
+}
+/** Partes de un turno programado: jornada partida 'A+B' → ['A','B'] */
+export const partesTurno = codigo => String(codigo || '').split('+').filter(Boolean);
+/** Con entrada anticipada autorizada (caldera 6-1 desde 05:00), el horario '05:00-13:00' de la
+ *  programación equivale al turno 6-1: la hora de 05:00 a 06:00 se paga como extra autorizada. */
+export function equivalenteAutorizado(codigo, aut) {
+  if (!aut || !aut.desde || !aut.turno || !TURNOS[aut.turno]) return codigo;
+  return codigo === codigoTurno(aut.desde, TURNOS[aut.turno].fin) ? aut.turno : codigo;
+}
+export const nombreTurno = codigo => partesTurno(codigo).map(c => definicionTurno(c)?.nombre || c).join(' y ');
+
 // Novedades de 12 h: las asigna Talento Humano en la revisión, no el portero.
 // ord = tramo ordinario; desde finOrd hasta fin = horas extra (aprobadas por la novedad).
 export const NOVEDADES = {
@@ -183,7 +206,7 @@ export function calcularDia(m, autorizacion = null, cfgIn = {}, festivos = FESTI
       else r.pendienteAntesMin = len;
     }
   } else {
-    const T = TURNOS[m.turno];
+    const T = definicionTurno(m.turno);
     if (!T) { r.alertas.push('TURNO_DESCONOCIDO'); return r; }
     const [ini, fin] = ventana(m.fecha, T.ini, T.fin);
     if (Math.abs(e - ini) <= tol) e = ini;
@@ -266,10 +289,12 @@ export function liquidarPeriodo({ marcaciones, empleados, programacion, desde, h
     if (!m0.cedula || !m0.fecha || m0.fecha < desde || m0.fecha > hasta) continue;
     const m = { ...m0, ...(m0.correccion || {}) };
     const emp = empleados[m.cedula] || {};
+    m.turno = equivalenteAutorizado(m.turno, emp.autorizacion);
     const r = calcularDia(m, emp.autorizacion || null, cfg, festivos);
-    const prog = programacion?.[m.fecha]?.[m.cedula]?.turno || null;
+    const prog0 = programacion?.[m.fecha]?.[m.cedula]?.turno || null;
+    const prog = prog0 && prog0 !== 'DESC' ? partesTurno(prog0).map(t => equivalenteAutorizado(t, emp.autorizacion)).join('+') : prog0;
     if (!prog) r.alertas.push('NO_PROGRAMADO');
-    else if (prog !== m.turno && prog !== 'DESC') r.alertas.push('OTRO_TURNO');
+    else if (prog !== 'DESC' && !partesTurno(prog).includes(m.turno)) r.alertas.push('OTRO_TURNO');
     else if (prog === 'DESC') r.alertas.push('NO_PROGRAMADO');
     vistos.add(m.fecha + '|' + m.cedula);
     filas.push({ tipo: 'marcacion', m: m0, efectiva: m, emp, prog, r, horas: minutosAHoras(r.min) });

@@ -6,12 +6,14 @@
 // ═══════════════════════════════════════════════════════════════
 import { ref, get, set, update, push, query, orderByKey, startAt, endAt } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 import * as M from './motor.js';
+import * as PX from './programacion-excel.js';
 
 let db = null;   // la entrega Portería al montar el módulo
 
 // Rutas en Firebase
 const P_EMP = 'porteria/ControlHoras/empleados';
 const P_PROG = 'porteria/ControlHoras/programacion';
+const P_ALIAS = 'porteria/ControlHoras/alias';   // nombre como lo escribe producción → cédula
 const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
 
 // Acceso del borrador. Cambiar el PIN antes de producción y proteger las rutas con reglas de Firebase.
@@ -171,19 +173,24 @@ async function importarEmpleados(input){
 
 // ═══ PROGRAMACIÓN ══════════════════════════════════════════
 let progEdit = {};   // { fecha: { cedula: turno } } en pantalla
+let progOrig = {};   // lo que había en Firebase al cargar (para guardar solo cambios)
 async function renderProgramacion(){
   $('ch-content').innerHTML = '<div class="loading">Cargando programación...</div>';
   const dias = rangoFechas(S.semana, M.sumarDias(S.semana, 6));
   let prog = {};
   try{ prog = (await get(query(ref(db, P_PROG), orderByKey(), startAt(dias[0]), endAt(dias[6])))).val() || {}; }
   catch(e){ console.error(e); toast('✗ Error al cargar la programación', 3500); }
-  for(const k of Object.keys(progEdit)) delete progEdit[k]; dias.forEach(f=>{ progEdit[f] = {}; for(const [c,p] of Object.entries(prog[f]||{})) progEdit[f][c] = p.turno; });
+  for(const k of Object.keys(progEdit)) delete progEdit[k];
+  progOrig = {};
+  dias.forEach(f=>{ progEdit[f] = {}; progOrig[f] = {}; for(const [c,p] of Object.entries(prog[f]||{})){ progEdit[f][c] = p.turno; progOrig[f][c] = p; } });
   dibujarProgramacion(dias);
 }
 function dibujarProgramacion(dias){
   const emps = Object.values(S.empleados).filter(e=>e.activo!==false && e.controlHoras!==false && (!S.area || e.area===S.area))
     .sort((a,b)=>(a.area||'').localeCompare(b.area||'') || (a.nombre||'').localeCompare(b.nombre||''));
-  const opciones = v => ['', 'DESC', ...M.TURNOS_ORDEN].map(t=>`<option value="${t}" ${t===v?'selected':''}>${t===''?'—':t==='DESC'?'Desc.':t}</option>`).join('');
+  const usados = new Set(); Object.values(progEdit).forEach(d=>Object.values(d).forEach(t=>{ if(t && t!=='DESC' && !M.TURNOS[t]) usados.add(t); }));
+  const lista = ['', 'DESC', ...M.TURNOS_ORDEN, ...[...usados].sort()];
+  const opciones = v => lista.map(t=>`<option value="${esc(t)}" ${t===v?'selected':''}>${t===''?'—':t==='DESC'?'Desc.':esc(M.TURNOS[t]?t:M.nombreTurno(t))}</option>`).join('');
   $('ch-content').innerHTML = `
     <div class="card card-dark"><strong>Programación de turnos</strong>
       Lo que se cargue aquí es contra lo que portería compara cada ingreso. Turnos de 12 h: programa el turno base; la novedad de 12 h la marca TH en la revisión.</div>
@@ -193,13 +200,15 @@ function dibujarProgramacion(dias){
         <option value="">Todas</option>${AREAS.map(a=>`<option ${a===S.area?'selected':''}>${a}</option>`).join('')}</select></div>
       <button class="btn" onclick="CH.cambiarSemana('${M.sumarDias(S.semana,-7)}')">← Semana anterior</button>
       <button class="btn" onclick="CH.cambiarSemana('${M.sumarDias(S.semana,7)}')">Semana siguiente →</button>
+      <label class="btn btn-primary">⬆ Importar Excel de producción<input type="file" accept=".xlsx,.xls" style="display:none" onchange="CH.abrirImportador(this)"></label>
       <button class="btn" onclick="CH.copiarSemanaAnterior()">Copiar semana anterior</button>
-      <button class="btn btn-primary" onclick="CH.guardarProgramacion()">Guardar programación</button>
+      <button class="btn" onclick="CH.guardarProgramacion()">Guardar cambios</button>
     </div>
     ${emps.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Empleado</th><th>Área</th>
       ${dias.map(f=>`<th>${diaSem(f)} ${fechaCorta(f)}${M.esDominicalOFestivo(f)?' ★':''}</th>`).join('')}</tr></thead><tbody>
       ${emps.map(e=>`<tr><td>${esc(e.nombre)}<div class="muted">${esc(e.cargo)}</div></td><td class="muted">${esc(e.area)}</td>
-        ${dias.map(f=>`<td><select data-f="${f}" data-c="${esc(e.cedula)}" onchange="CH.progEdit[this.dataset.f][this.dataset.c]=this.value">${opciones(progEdit[f]?.[e.cedula]||'')}</select></td>`).join('')}
+        ${dias.map(f=>{ const o = progOrig[f]?.[e.cedula]; const tit = o ? [o.area, o.cargo, o.nota, o.hoja?'Excel: '+o.hoja:''].filter(Boolean).join(' · ') : '';
+          return `<td title="${esc(tit)}"><select data-f="${f}" data-c="${esc(e.cedula)}" onchange="CH.progEdit[this.dataset.f][this.dataset.c]=this.value">${opciones(progEdit[f]?.[e.cedula]||'')}</select>${o?.nota?'<div class="muted">'+esc(o.nota)+'</div>':''}</td>`; }).join('')}
       </tr>`).join('')}</tbody></table></div>
       <p class="muted" style="margin-top:6px">★ domingo o festivo</p>` : '<div class="loading">No hay empleados activos con control de horas en esta área.</div>'}`;
 }
@@ -212,14 +221,149 @@ async function copiarSemanaAnterior(){
   dibujarProgramacion(dias); toast('Semana anterior copiada — revisa y guarda');
 }
 async function guardarProgramacion(){
-  const upd = {};
+  // Solo las casillas que cambiaron; conserva área, cargo y nota de lo importado
+  const upd = {}; let n = 0;
   for(const [f, porCed] of Object.entries(progEdit)){
     for(const [c, t] of Object.entries(porCed)){
-      upd[`${f}/${c}`] = t ? { turno: t, area: S.empleados[c]?.area || '', _por: S.usuario, _ts: Date.now() } : null;
+      const o = progOrig[f]?.[c];
+      if((o?.turno||'') === (t||'')) continue;
+      upd[`${f}/${c}`] = t ? { ...(o||{}), turno: t, area: o?.area || S.empleados[c]?.area || '', _por: S.usuario, _ts: Date.now() } : null;
+      n++;
     }
   }
-  try{ await update(ref(db, P_PROG), upd); toast('✓ Programación guardada'); }
+  if(!n){ toast('No hay cambios por guardar'); return; }
+  try{ await update(ref(db, P_PROG), upd); toast(`✓ ${n} cambios guardados`); renderProgramacion(); }
   catch(e){ console.error(e); toast('✗ Error al guardar', 3500); }
+}
+function horarioLibre(v){
+  const t = String(v||'').trim(); if(!t) return '';
+  const h = PX.horasDeTexto(t);
+  return h.turno && !h.resto ? h.turno : '';
+}
+
+// ─── Importar el Excel de programación de producción ──────
+let IMP = null;   // { archivo, hojas:[{nombre, incluir, bloques}], alias }
+async function abrirImportador(input){
+  const f = input.files[0]; input.value = ''; if(!f) return;
+  $('ch-content').innerHTML = '<div class="loading">Leyendo el archivo...</div>';
+  try{
+    let alias = {};
+    try{ alias = (await get(ref(db, P_ALIAS))).val() || {}; }catch(e){ console.warn('sin alias', e); }
+    const wb = XLSX.read(await f.arrayBuffer(), {type:'array'});
+    const anio = Number(hoy().slice(0,4)), desdeHoy = hoy();
+    const hojas = wb.SheetNames.map(nombre=>{
+      const filas = XLSX.utils.sheet_to_json(wb.Sheets[nombre], {header:1, defval:'', raw:false});
+      const bloques = PX.leerHoja(filas, S.empleados, alias, anio);
+      const fechas = bloques.flatMap(b=>b.fechas);
+      return { nombre, bloques, incluir: fechas.some(x=>x >= desdeHoy) };
+    }).filter(h=>h.bloques.length);
+    if(!hojas.length){ toast('No encontré bloques con "FECHA=" en el archivo', 4000); renderProgramacion(); return; }
+    IMP = { archivo: f.name, hojas, alias };
+    renderImportador();
+  }catch(e){ console.error(e); toast('✗ No se pudo leer el archivo', 3500); renderProgramacion(); }
+}
+const fechasATexto = fs => fs.map(f=>`${+f.slice(8,10)}/${+f.slice(5,7)}`).join(', ');
+function textoAFechas(txt, ref){
+  const anio = Number((ref||hoy()).slice(0,4));
+  const out = [];
+  for(const m of String(txt).matchAll(/(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?/g)){
+    let y = m[3] ? Number(m[3].length===2 ? '20'+m[3] : m[3]) : anio;
+    out.push(`${y}-${String(+m[2]).padStart(2,'0')}-${String(+m[1]).padStart(2,'0')}`);
+  }
+  return [...new Set(out)].sort();
+}
+function renderImportador(){
+  const emps = Object.values(S.empleados).filter(e=>e.activo!==false).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+  const incl = IMP.hojas.filter(h=>h.incluir);
+  const todas = incl.flatMap(h=>h.bloques.flatMap(b=>b.asignaciones));
+  const ok = todas.filter(a=>a.estado==='ok').length;
+  const porResolver = todas.filter(a=>a.estado==='sin_match' || a.estado==='ambiguo').length;
+  const sinFechas = incl.flatMap(h=>h.bloques).filter(b=>!b.fechas.length).length;
+  const badge = a => a.estado==='ok' ? '<span class="badge b-ok">OK</span>'
+    : a.estado==='ignorado' ? '<span class="badge b-warn">Se omite</span>'
+    : `<span class="badge b-err">${a.estado==='ambiguo'?'Varios posibles':'No identificado'}</span>`;
+  $('ch-content').innerHTML = `
+    <div class="card card-dark"><strong>Importar programación — ${esc(IMP.archivo)}</strong>
+      Revisa las fechas de cada bloque y los nombres que no se identificaron. Lo que elijas a mano queda aprendido para la próxima vez.</div>
+    <div class="card" style="border-left:4px solid var(--amarillo)">
+      <div style="font-size:13px;line-height:1.7">Hojas incluidas: <strong>${incl.length}</strong> de ${IMP.hojas.length} ·
+        Asignaciones listas: <strong>${ok}</strong> · Por resolver: <strong>${porResolver}</strong>${sinFechas?` · <span style="color:var(--rojo)">${sinFechas} bloques sin fechas</span>`:''}</div>
+      <div class="muted">Por defecto se incluyen las hojas con fechas de hoy en adelante. LOSERCOL y contratistas se omiten.</div>
+      <div class="toolbar" style="margin:10px 0 0">
+        <button class="btn" onclick="CH.cancelarImportacion()">Cancelar</button>
+        <button class="btn btn-primary" onclick="CH.guardarImportacion()">Guardar programación (${ok})</button>
+      </div>
+    </div>
+    ${IMP.hojas.map((h,hi)=>!h.incluir ? '' : `
+      <div class="card">
+        <label class="chk" style="font-weight:700;font-size:14px"><input type="checkbox" ${h.incluir?'checked':''} onchange="CH.impHoja(${hi}, this.checked)"> Hoja "${esc(h.nombre)}"
+          <span class="muted" style="font-weight:400">· ${esc(fechasATexto([...new Set(h.bloques.flatMap(b=>b.fechas))].sort()))}</span></label>
+        ${h.incluir ? h.bloques.map((b,bi)=>`
+          <div style="margin-top:12px">
+            <div class="toolbar" style="margin-bottom:6px">
+              <div style="font-weight:700;font-size:13px;min-width:160px">${esc(b.titulo||'Bloque')}<div class="muted" style="font-weight:400">${esc(b.textoFecha)}${b.heredaFechas?' (mismas fechas del bloque anterior)':''}</div></div>
+              <div class="field" style="flex:1"><label>Días (día/mes, separados por coma)</label>
+                <input value="${esc(fechasATexto(b.fechas))}" onchange="CH.impFechas(${hi},${bi},this.value)" style="${b.fechas.length?'':'border-color:var(--rojo)'}"></div>
+            </div>
+            <div class="table-wrap" style="max-height:none"><table class="t"><thead><tr><th>Cargo</th><th>En el Excel</th><th>Horario</th><th>Empleado</th><th></th></tr></thead><tbody>
+            ${b.asignaciones.map((a,ai)=>`<tr>
+              <td class="muted">${esc(a.cargo)}</td><td>${esc(a.texto)}${a.nota?` <span class="badge b-warn">${esc(a.nota)}</span>`:''}</td>
+              <td><input value="${esc(a.turno)}" style="width:150px;padding:4px;font-size:12px;border:1px solid var(--gris2);border-radius:6px" onchange="CH.impTurno(${hi},${bi},${ai},this.value)"></td>
+              <td>${a.estado==='ignorado' ? '<span class="muted">—</span>' : `<select style="max-width:none;min-width:260px" onchange="CH.impSel(${hi},${bi},${ai},this.value)">
+                <option value="">— Sin asignar —</option>
+                ${(a.candidatos||[]).length && a.estado!=='ok' ? `<optgroup label="Posibles">${a.candidatos.map(c=>`<option value="${esc(c.cedula)}">${esc(c.nombre)}</option>`).join('')}</optgroup>` : ''}
+                ${emps.map(e=>`<option value="${esc(e.cedula)}" ${String(e.cedula)===String(a.cedula||'')?'selected':''}>${esc(e.nombre)}</option>`).join('')}
+              </select>`}</td>
+              <td>${badge(a)}</td></tr>`).join('')}
+            </tbody></table></div>
+          </div>`).join('') : ''}
+      </div>`).join('')}
+    ${IMP.hojas.some(h=>!h.incluir) ? `<div class="card"><div class="card-title">Otras hojas del archivo (no incluidas)</div><div class="imp-otras">
+      ${IMP.hojas.map((h,hi)=>h.incluir ? '' : `<label class="chk"><input type="checkbox" onchange="CH.impHoja(${hi}, this.checked)"> ${esc(h.nombre)} <span class="muted">${esc(fechasATexto([...new Set(h.bloques.flatMap(b=>b.fechas))].sort()).split(', ').slice(0,1).concat('…').join(' '))}</span></label>`).join('')}
+    </div></div>` : ''}`;
+}
+function impHoja(hi, v){ IMP.hojas[hi].incluir = v; renderImportador(); }
+function impFechas(hi, bi, txt){
+  const b = IMP.hojas[hi].bloques[bi];
+  const f = textoAFechas(txt, b.fechas[0]);
+  if(!f.length && String(txt).trim()){ toast('Escribe los días como 14/12, 15/12'); }
+  b.fechas = f; renderImportador();
+}
+function impTurno(hi, bi, ai, v){
+  const t = horarioLibre(v) || (M.TURNOS[String(v).trim()] ? String(v).trim() : '');
+  if(!t){ toast('Horario no válido: usa 6-1 o 07:00-14:00'); renderImportador(); return; }
+  IMP.hojas[hi].bloques[bi].asignaciones[ai].turno = t; renderImportador();
+}
+function impSel(hi, bi, ai, ced){
+  const a = IMP.hojas[hi].bloques[bi].asignaciones[ai];
+  a.cedula = ced || null; a.estado = ced ? 'ok' : 'sin_match'; a.manual = !!ced;
+  // El mismo nombre en otros bloques del archivo queda resuelto igual
+  if(ced) IMP.hojas.forEach(h=>h.bloques.forEach(b=>b.asignaciones.forEach(x=>{
+    if(x!==a && x.clave===a.clave && x.estado!=='ok' && x.estado!=='ignorado'){ x.cedula = ced; x.estado='ok'; x.manual = true; }
+  })));
+  renderImportador();
+}
+function cancelarImportacion(){ IMP = null; renderProgramacion(); }
+async function guardarImportacion(){
+  const hojas = IMP.hojas.filter(h=>h.incluir);
+  if(hojas.some(h=>h.bloques.some(b=>!b.fechas.length && b.asignaciones.some(a=>a.estado==='ok')))){ toast('Hay bloques sin fechas: escríbelas o desmarca la hoja', 4000); return; }
+  const { escrituras, conflictos } = PX.armarProgramacion(hojas, { _por: S.usuario, _ts: Date.now() });
+  const n = Object.keys(escrituras).length;
+  if(!n){ toast('No hay asignaciones para guardar'); return; }
+  const pend = hojas.flatMap(h=>h.bloques.flatMap(b=>b.asignaciones)).filter(a=>a.estado==='sin_match'||a.estado==='ambiguo');
+  let msg = `Se guardarán ${n} turnos (persona por día).`;
+  if(pend.length) msg += `\n${pend.length} nombres quedan sin asignar y no se programan.`;
+  if(conflictos.length) msg += `\n${conflictos.length} personas aparecen dos veces el mismo día con horario distinto; se deja el primero.`;
+  if(!confirm(msg + '\n¿Continuar?')) return;
+  const alias = {};
+  hojas.forEach(h=>h.bloques.forEach(b=>b.asignaciones.forEach(a=>{ if(a.manual && a.cedula && a.clave) alias[a.clave] = a.cedula; })));
+  try{
+    await update(ref(db, P_PROG), escrituras);
+    if(Object.keys(alias).length) await update(ref(db, P_ALIAS), alias).catch(e=>console.warn('alias', e));
+    const primera = Object.keys(escrituras).map(k=>k.slice(0,10)).sort()[0];
+    IMP = null; S.semana = lunesDe(primera);
+    toast(`✓ ${n} turnos guardados`); renderProgramacion();
+  }catch(e){ console.error(e); toast('✗ Error al guardar la programación', 3500); }
 }
 
 // ═══ REVISIÓN ══════════════════════════════════════════════
@@ -317,7 +461,8 @@ function formCorreccion(key){
     <div class="card-title">Corregir marcación — ${esc(m.nombre)}</div>
     <p class="muted" style="margin-bottom:10px">Portería registró: entrada ${hhmm(m.entradaTS)} · salida ${hhmm(m.salidaTS)}. La marcación original se conserva; la corrección queda aparte con tu nombre y el motivo.</p>
     <div class="grid">
-      <div class="field"><label>Turno</label><select id="co-t">${M.TURNOS_ORDEN.map(t=>`<option ${t===m.turno?'selected':''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>Turno</label><select id="co-t">${[...new Set([...M.TURNOS_ORDEN, m.turno])].map(t=>`<option value="${esc(t)}" ${t===m.turno?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
+      <div class="field"><label>u otro horario</label><input id="co-th" placeholder="07:00-14:00"></div>
       <div class="field"><label>Entrada</label><input type="datetime-local" id="co-e" value="${aInputLocal(ef.entradaTS)}"></div>
       <div class="field"><label>Salida</label><input type="datetime-local" id="co-s" value="${aInputLocal(ef.salidaTS)}"></div>
     </div>
@@ -334,7 +479,8 @@ function guardarCorreccion(key){
   if(!e){ toast('Falta la entrada'); return; }
   if(s && s <= e){ toast('La salida debe ser después de la entrada'); return; }
   cerrarModal();
-  guardarEnMarcacion(key, { turno: $('co-t').value, correccion: { entradaTS: e, salidaTS: s, motivo, por: S.usuario, ts: Date.now() } }, '✓ Corrección guardada');
+  const th = horarioLibre($('co-th').value); if($('co-th').value.trim() && !th){ toast('Horario no válido: usa HH:MM-HH:MM'); return; }
+  guardarEnMarcacion(key, { turno: th || $('co-t').value, correccion: { entradaTS: e, salidaTS: s, motivo, por: S.usuario, ts: Date.now() } }, '✓ Corrección guardada');
 }
 function quitarCorreccion(key){ cerrarModal(); guardarEnMarcacion(key, { correccion: null }, 'Corrección retirada'); }
 function formMarcacionManual(){
@@ -345,6 +491,7 @@ function formMarcacionManual(){
     <div class="grid">
       <div class="field"><label>Fecha del turno</label><input type="date" id="mm-f" value="${S.hasta}"></div>
       <div class="field"><label>Turno</label><select id="mm-t">${M.TURNOS_ORDEN.map(t=>`<option>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>u otro horario</label><input id="mm-th" placeholder="07:00-14:00"></div>
       <div class="field"><label>Entrada</label><input type="datetime-local" id="mm-e"></div>
       <div class="field"><label>Salida</label><input type="datetime-local" id="mm-s"></div>
     </div>
@@ -358,7 +505,7 @@ async function guardarMarcacionManual(){
   if(!e || !s || s<=e){ toast('Revisa entrada y salida'); return; }
   if(!motivo){ toast('Escribe el motivo'); return; }
   const emp = S.empleados[ced];
-  const reg = { fecha: $('mm-f').value, estado:'cerrado', cedula: ced, nombre: emp.nombre, cargo: emp.cargo||'', turno: $('mm-t').value,
+  const reg = { fecha: $('mm-f').value, estado:'cerrado', cedula: ced, nombre: emp.nombre, cargo: emp.cargo||'', turno: horarioLibre($('mm-th').value) || $('mm-t').value,
     horaEntrada: M.partesLocales(e).hhmm, horaSalida: M.partesLocales(s).hhmm, entradaTS: e, salidaTS: s,
     origen: 'MANUAL_TH', motivoManual: motivo, portero1: '', portero2: '', _creado: new Date().toISOString(), _portero: S.usuario };
   try{ const r = push(ref(db, P_MARC)); await set(r, reg); S.marcaciones.push({ key: r.key, ...reg }); recalcular(); cerrarModal(); toast('✓ Marcación agregada'); renderRevision(); }
@@ -453,7 +600,8 @@ function descargarRegistroExtras(){
 }
 
 window.CH = { ingresar, irA, formEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
-  cambiarSemana, copiarSemanaAnterior, guardarProgramacion, dibujarProgramacion, progEdit,
+  cambiarSemana, copiarSemanaAnterior, guardarProgramacion,
+  abrirImportador, impHoja, impFechas, impTurno, impSel, cancelarImportacion, guardarImportacion, dibujarProgramacion, progEdit,
   cambiarPeriodo, renderRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,
   formMarcacionManual, guardarMarcacionManual, descargarHoras, descargarNMBATCH, descargarRegistroExtras, S };
 
@@ -475,7 +623,8 @@ const CSS = `
 .ch table.t td{padding:6px 9px;border-bottom:1px solid var(--gris2);vertical-align:top}
 .ch table.t tr:nth-child(even) td{background:var(--gris)}
 .ch table.t td.n{text-align:right;font-variant-numeric:tabular-nums}
-.ch table.t select{padding:4px;font-size:12px;border:1px solid var(--gris2);border-radius:6px;font-family:inherit}
+.ch table.t select{padding:4px;font-size:12px;border:1px solid var(--gris2);border-radius:6px;font-family:inherit;max-width:150px}
+.ch .imp-otras{display:flex;flex-wrap:wrap;gap:6px 14px}
 .ch .badge,.ch-modal .badge{margin:1px 2px 1px 0;white-space:nowrap}
 .b-ok{background:var(--verde-bg);color:var(--verde)} .b-warn{background:#fff3cd;color:#856404} .b-err{background:var(--rojo-bg);color:var(--rojo)}
 .ch .muted,.ch-modal .muted{color:var(--gris3);font-size:12px}

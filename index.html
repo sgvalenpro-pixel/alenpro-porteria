@@ -866,14 +866,19 @@ const TURNOS_PERSONAL = [
   ['2-10','14:00','22:00'],['10-6','22:00','06:00'],['6-2','06:00','14:00'],
   ['8-12','08:00','12:00','sábado'],['2-4','14:00','16:00','jornada partida']
 ];
-const turnoTxt = t => { const x = TURNOS_PERSONAL.find(r=>r[0]===t); return x ? `${x[0]} · ${x[1]}–${x[2]}${x[3]?' ('+x[3]+')':''}` : (t||'—'); };
+// Un turno puede ser de la lista ('6-1'), un horario 'HH:MM-HH:MM' (viene de la programación de producción)
+// o una jornada partida 'A+B'
+const partesTurno = t => String(t||'').split('+').filter(Boolean);
+const turnoTxt1 = t => { const x = TURNOS_PERSONAL.find(r=>r[0]===t); return x ? `${x[0]} · ${x[1]}–${x[2]}${x[3]?' ('+x[3]+')':''}` : String(t||'—').replace('-','–'); };
+const turnoTxt = t => partesTurno(t).map(turnoTxt1).join(' y ') || '—';
+function codigoTurnoP(ini, fin){ const x = TURNOS_PERSONAL.find(r=>r[1]===ini && r[2]===fin); return x ? x[0] : `${ini}-${fin}`; }
+function iniTurno(t){ const x = TURNOS_PERSONAL.find(r=>r[0]===t); const m = /^(\d{2}):\d{2}-/.exec(t||''); return x ? Number(x[1].slice(0,2)) : m ? Number(m[1]) : 0; }
 let personalCtx = { empleados:{}, abiertos:[], hoy:[], prog:{}, progAyer:{}, sel:null };
 
 function horaCO(){ return Number(new Date(Date.now()-5*3600*1000).toISOString().slice(11,13)); }
 // Fecha del turno: un turno nocturno registrado después de medianoche pertenece al día anterior
 function fechaTurno(turno){
-  const t = TURNOS_PERSONAL.find(r=>r[0]===turno);
-  const ini = t ? Number(t[1].slice(0,2)) : 0;
+  const ini = iniTurno(turno);
   return (ini >= 18 && horaCO() < 6) ? fechaHoyCO(Date.now()-24*3600*1000) : fechaHoyCO();
 }
 function cotejo(cedula, turno){
@@ -881,7 +886,7 @@ function cotejo(cedula, turno){
   const p = (f===fechaHoyCO() ? personalCtx.prog : personalCtx.progAyer)[cedula];
   if(!p || !p.turno) return {estado:'NO_PROGRAMADO', programado:'', texto:'No está programado hoy', clase:'badge-err'};
   if(p.turno==='DESC') return {estado:'DESCANSO', programado:'DESC', texto:'Programado en descanso', clase:'badge-err'};
-  if(p.turno!==turno) return {estado:'OTRO_TURNO', programado:p.turno, texto:`Programado en turno ${p.turno}`, clase:'badge-warn'};
+  if(!partesTurno(p.turno).includes(turno)) return {estado:'OTRO_TURNO', programado:p.turno, texto:`Programado en ${turnoTxt(p.turno)}`, clase:'badge-warn'};
   return {estado:'OK', programado:p.turno, texto:'Coincide con la programación', clase:'badge-ok'};
 }
 
@@ -979,7 +984,9 @@ function seleccionarEmpleadoPersonal(cedula){
   const e = personalCtx.empleados[cedula]; if(!e) return;
   personalCtx.sel = e;
   const p = personalCtx.prog[cedula] || (horaCO()<6 ? personalCtx.progAyer[cedula] : null);
-  const turnoDef = p && p.turno && p.turno!=='DESC' ? p.turno : '';
+  const progPartes = p && p.turno && p.turno!=='DESC' ? partesTurno(p.turno) : [];
+  const turnoDef = progPartes[0] || '';
+  const extras = progPartes.filter(t=>!TURNOS_PERSONAL.some(r=>r[0]===t));
   document.getElementById('pe-lista').innerHTML = '';
   document.getElementById('pe-buscar').value = e.nombre;
   document.getElementById('pe-detalle').innerHTML = `
@@ -989,8 +996,14 @@ function seleccionarEmpleadoPersonal(cedula){
     <div class="field"><label>Turno al que ingresa</label>
       <select id="pe-turno" onchange="actualizarCotejoPersonal()">
         <option value="">— Seleccionar —</option>
+        ${extras.map(t=>`<option value="${esc(t)}" ${t===turnoDef?'selected':''}>${esc(turnoTxt(t))} (programado)</option>`).join('')}
         ${TURNOS_PERSONAL.map(t=>`<option value="${t[0]}" ${t[0]===turnoDef?'selected':''}>${esc(turnoTxt(t[0]))}</option>`).join('')}
+        <option value="__otro">Otro horario…</option>
       </select></div>
+    <div id="pe-otro" style="display:none;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="field"><label>Desde</label><input type="time" id="pe-ini" onchange="actualizarCotejoPersonal()"></div>
+      <div class="field"><label>Hasta</label><input type="time" id="pe-fin" onchange="actualizarCotejoPersonal()"></div>
+    </div>
     <div id="pe-cotejo" style="margin-bottom:10px"></div>
     <div class="field"><label>Hora de entrada</label>
       <div style="font-size:22px;font-weight:700" id="pe-hora">${nowTime()}</div>
@@ -999,8 +1012,17 @@ function seleccionarEmpleadoPersonal(cedula){
   actualizarCotejoPersonal();
 }
 
+// Turno elegido en el formulario (de la lista, programado u "Otro horario")
+function turnoElegido(){
+  const v = document.getElementById('pe-turno')?.value || '';
+  const otro = document.getElementById('pe-otro');
+  if(otro) otro.style.display = v==='__otro' ? 'grid' : 'none';
+  if(v!=='__otro') return v;
+  const a = inp('pe-ini'), b = inp('pe-fin');
+  return a && b ? codigoTurnoP(a, b) : '';
+}
 function actualizarCotejoPersonal(){
-  const e = personalCtx.sel; const t = document.getElementById('pe-turno')?.value;
+  const e = personalCtx.sel; const t = turnoElegido();
   const el = document.getElementById('pe-cotejo'); if(!el) return;
   if(!e || !t){ el.innerHTML=''; return; }
   const c = cotejo(String(e.cedula), t);
@@ -1008,7 +1030,7 @@ function actualizarCotejoPersonal(){
 }
 
 async function guardarEntradaPersonal(){
-  const e = personalCtx.sel; const turno = inp('pe-turno');
+  const e = personalCtx.sel; const turno = turnoElegido();
   if(!e){ toast('Selecciona el empleado'); return; }
   if(!turno){ toast('Selecciona el turno'); return; }
   // Evitar doble entrada abierta
