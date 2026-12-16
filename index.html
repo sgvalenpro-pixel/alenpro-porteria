@@ -196,7 +196,8 @@ const db = getDatabase(app);
 // Porteros: nombre + PIN propio (lo asigna Talento Humano en Control de Horas → Porteros).
 // Usuarios del APu (hub): sesión compartida 'apu_sso' que deja el hub al ingresar; entran en modo consulta.
 const SESION_PORTERO_HORAS = 14;
-const ROLES_CONTROL_HORAS = ['talento','contabilidad','admin','sst'];
+// 'samuel' = COMERCIAL (dirección): acceso completo de revisión
+const ROLES_CONTROL_HORAS = ['talento','contabilidad','admin','sst','samuel'];
 let porteroActivo = sessionStorage.getItem('portero_apu') || '';
 { const exp = Number(sessionStorage.getItem('portero_apu_exp') || 0);
   if(porteroActivo && exp && Date.now() > exp){ porteroActivo = ''; sessionStorage.removeItem('portero_apu'); sessionStorage.removeItem('portero_apu_exp'); }

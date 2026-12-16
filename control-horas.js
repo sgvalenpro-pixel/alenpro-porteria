@@ -20,7 +20,9 @@ const P_PORTEROS = 'porteria/ControlHoras/porteros';   // PIN de cada portero (s
 const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
 
 // Acceso: solo con la sesión del APu (hub) de Talento Humano, Contabilidad, Administración o SST
-const ROLES = ['talento','contabilidad','admin','sst'];
+const ROLES = ['talento','contabilidad','admin','sst','samuel'];
+// Quiénes administran el PIN de los porteros: Talento Humano y COMERCIAL (dirección)
+const ADMIN_PIN = ['talento','samuel'];
 const PORTEROS = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
 const AREAS = ['PRODUCCIÓN','LABORATORIO','RECIBO','LOGÍSTICA','MANTENIMIENTO','PORTERÍA','SERVICIOS GENERALES','ADMINISTRACIÓN'];
 
@@ -60,7 +62,7 @@ function renderSinAcceso(){
 }
 async function iniciar(){
   $('ch-usuario').textContent = S.usuario; $('ch-tabs').style.display = 'flex';
-  document.querySelectorAll('.ch-tab[data-tab=porteros]').forEach(b=>b.style.display = S.rol==='talento' ? '' : 'none');
+  document.querySelectorAll('.ch-tab[data-tab=porteros]').forEach(b=>b.style.display = ADMIN_PIN.includes(S.rol) ? '' : 'none');
   const q = quincenaPorDefecto(); S.desde = S.desde || q.desde; S.hasta = S.hasta || q.hasta;
   S.semana = S.semana || lunesDe(hoy());
   await cargarEmpleados();
@@ -73,7 +75,7 @@ async function cargarEmpleados(){
 function irA(tab){
   S.tab = tab;
   document.querySelectorAll('.ch-tab').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
-  if(tab==='porteros' && S.rol!=='talento'){ tab = S.tab = 'revision'; }
+  if(tab==='porteros' && !ADMIN_PIN.includes(S.rol)){ tab = S.tab = 'revision'; }
   ({ revision: renderRevision, liquidacion: renderLiquidacion, programacion: renderProgramacion, empleados: renderEmpleados, porteros: renderPorteros })[tab]();
 }
 
@@ -197,7 +199,7 @@ async function renderPorteros(){
     <p class="muted" style="margin-top:8px">Entrégale el PIN a cada portero en persona. Tras 5 intentos fallidos, Portería bloquea el ingreso por 5 minutos en ese equipo.</p>`;
 }
 async function asignarPin(nombre){
-  if(S.rol!=='talento'){ toast('Solo Talento Humano asigna PIN'); return; }
+  if(!ADMIN_PIN.includes(S.rol)){ toast('Solo Talento Humano asigna PIN'); return; }
   const id = idPortero(nombre);
   const a = $('pin1-'+id).value.trim(), b = $('pin2-'+id).value.trim();
   if(!/^\d{4}$/.test(a)){ toast('El PIN debe tener 4 dígitos'); return; }
