@@ -200,7 +200,8 @@ const db = getDatabase(app);
 //  · Porteros: cuenta portero.<id>.<versión>@apu.alenpro.co; el PIN lo asigna TH (Control de Horas → Porteros).
 //  · Usuarios del APu: la cuenta <usuario>@apu.alenpro.co con la que ingresan al hub (sesión compartida).
 // El rol de cada cuenta está en porteria/ControlHoras/roles/{uid} y las reglas de la base lo exigen.
-const ROLES_CONTROL_HORAS = ['talento','contabilidad','admin','sst'];
+// 'samuel' = COMERCIAL (dirección): acceso completo de revisión
+const ROLES_CONTROL_HORAS = ['talento','contabilidad','admin','sst','samuel'];
 const HORAS_SESION = { portero: 14, otros: 12 };
 const correoPortero = (id, v) => `portero.${id}.${v}@apu.alenpro.co`;
 const claveDePin = pin => `APu-${pin}-alenpro`;
