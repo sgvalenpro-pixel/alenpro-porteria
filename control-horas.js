@@ -10,8 +10,8 @@ import * as M from './motor.js';
 let db = null;   // la entrega Portería al montar el módulo
 
 // Rutas en Firebase
-const P_EMP = 'horas/empleados';
-const P_PROG = 'horas/programacion';
+const P_EMP = 'porteria/ControlHoras/empleados';
+const P_PROG = 'porteria/ControlHoras/programacion';
 const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
 
 // Acceso del borrador. Cambiar el PIN antes de producción y proteger las rutas con reglas de Firebase.
@@ -429,7 +429,7 @@ function descargarNMBATCH(){
   const blob = new Blob([txt], {type:'text/plain'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'NMBATCH.DAT'; a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
-  set(push(ref(db, 'horas/liquidaciones')), { desde:S.desde, hasta:S.hasta, generadoPor:S.usuario, ts:Date.now(), lineas: txt.trim().split('\r\n').length,
+  set(push(ref(db, 'porteria/ControlHoras/liquidaciones')), { desde:S.desde, hasta:S.hasta, generadoPor:S.usuario, ts:Date.now(), lineas: txt.trim().split('\r\n').length,
     resumen: Object.fromEntries(res.map(t=>[t.cedula, t.horas])) }).catch(console.error);
   toast(`✓ NMBATCH.DAT generado (${txt.trim().split('\r\n').length} líneas)`);
 }

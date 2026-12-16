@@ -857,7 +857,7 @@ MODOS_AS.personal = {
 };
 
 // ─── MÓDULO: PERSONAL A+P (control de ingreso con turno) ──
-// El portero elige al empleado de la lista maestra (horas/empleados, la administra
+// El portero elige al empleado de la lista maestra (porteria/ControlHoras/empleados, la administra
 // Talento Humano en APu Control de Horas) y el turno. La hora la pone el servidor
 // de Firebase y no se puede editar aquí; las correcciones las hace TH.
 const PERSONAL_PATH = 'porteria/PersonalA+P';
@@ -890,8 +890,8 @@ async function renderPersonal(){
   const hoy = fechaHoyCO(), ayer = fechaHoyCO(Date.now()-24*3600*1000);
   try{
     const [e, r, p, pa] = await Promise.all([
-      get(ref(db,'horas/empleados')), get(ref(db,PERSONAL_PATH)),
-      get(ref(db,'horas/programacion/'+hoy)), get(ref(db,'horas/programacion/'+ayer))
+      get(ref(db,'porteria/ControlHoras/empleados')), get(ref(db,PERSONAL_PATH)),
+      get(ref(db,'porteria/ControlHoras/programacion/'+hoy)), get(ref(db,'porteria/ControlHoras/programacion/'+ayer))
     ]);
     personalCtx.empleados = e.val() || {};
     const regs = Object.entries(r.val()||{}).map(([key,v])=>({key,...v}));
