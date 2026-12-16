@@ -14,7 +14,8 @@ let db = null;   // la entrega Portería al montar el módulo
 const P_EMP = 'porteria/ControlHoras/empleados';
 const P_PROG = 'porteria/ControlHoras/programacion';
 const P_ALIAS = 'porteria/ControlHoras/alias';
-const P_PAPELERA = 'porteria/ControlHoras/papelera';   // registros borrados (copia con motivo)   // nombre como lo escribe producción → cédula
+const P_PAPELERA = 'porteria/ControlHoras/papelera';
+const P_PROCESOS = 'porteria/ControlHoras/procesos';   // resumen por día que muestra el calendario del APu   // registros borrados (copia con motivo)   // nombre como lo escribe producción → cédula
 const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
 
 // Acceso del borrador. Cambiar el PIN antes de producción y proteger las rutas con reglas de Firebase.
@@ -290,7 +291,7 @@ function renderImportador(){
     <div class="card" style="border-left:4px solid var(--amarillo)">
       <div style="font-size:13px;line-height:1.7">Hojas incluidas: <strong>${incl.length}</strong> de ${IMP.hojas.length} ·
         Asignaciones listas: <strong>${ok}</strong> · Por resolver: <strong>${porResolver}</strong>${sinFechas?` · <span style="color:var(--rojo)">${sinFechas} bloques sin fechas</span>`:''}</div>
-      <div class="muted">Por defecto se incluyen las hojas con fechas de hoy en adelante. LOSERCOL y contratistas se omiten.</div>
+      <div class="muted">Por defecto se incluyen las hojas con fechas de hoy en adelante. LOSERCOL y contratistas se omiten. Al guardar, los procesos de cada día también se publican en el calendario del APu.</div>
       <div class="toolbar" style="margin:10px 0 0">
         <button class="btn" onclick="CH.cancelarImportacion()">Cancelar</button>
         <button class="btn btn-primary" onclick="CH.guardarImportacion()">Guardar programación (${ok})</button>
@@ -361,6 +362,10 @@ async function guardarImportacion(){
   hojas.forEach(h=>h.bloques.forEach(b=>b.asignaciones.forEach(a=>{ if(a.manual && a.cedula && a.clave) alias[a.clave] = a.cedula; })));
   try{
     await update(ref(db, P_PROG), escrituras);
+    // Procesos del día para el calendario del APu: cada fecha importada se reemplaza completa
+    const procesos = PX.armarProcesos(hojas);
+    for(const dia of Object.values(procesos)) for(const b of Object.values(dia)) Object.assign(b, { archivo: IMP.archivo, publicadoPor: S.usuario, publicadoTS: Date.now() });
+    await update(ref(db, P_PROCESOS), procesos).catch(e=>{ console.error('procesos', e); toast('La programación se guardó, pero no se pudo publicar en el calendario', 4000); });
     if(Object.keys(alias).length) await update(ref(db, P_ALIAS), alias).catch(e=>console.warn('alias', e));
     const primera = Object.keys(escrituras).map(k=>k.slice(0,10)).sort()[0];
     IMP = null; S.semana = lunesDe(primera);

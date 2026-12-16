@@ -4,7 +4,7 @@
 // PLANTA…, fila "FECHA=", columnas con horario, nombres abreviados) y
 // propone la programación por persona y día para revisar antes de guardar.
 // ═══════════════════════════════════════════════════════════════
-import { codigoTurno } from './motor.js';
+import { codigoTurno, definicionTurno, partesTurno } from './motor.js';
 
 export const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .toUpperCase().replace(/\s+/g, ' ').trim();
@@ -139,12 +139,14 @@ export function leerHoja(filas, empleados, alias = {}, anioDefecto) {
     if (iFecha >= 0) {
       colEtiqueta = iFecha;
       colsTurno = {};
+      let producto = '';
       for (let c = colEtiqueta + 1; c < f.length; c++) {
         const h = horasDeTexto(f[c]);
         if (h.turno && h.nHoras === 2 && !h.resto) colsTurno[c] = h.turno;
+        else if (textoLimpio(f[c]) && textoLimpio(f[c]) !== '*' && !producto) producto = textoLimpio(f[c]);   // p. ej. FSE*50KG SILO 5A
       }
       actual = { titulo: tituloPendiente || ultimoTitulo(r, colEtiqueta), textoFecha: String(f[iFecha]).trim(),
-        fechas: fechasDeTexto(f[iFecha], anioDefecto), asignaciones: [] };
+        fechas: fechasDeTexto(f[iFecha], anioDefecto), asignaciones: [], producto, observaciones: [] };
       bloques.push(actual); tituloPendiente = '';
       continue;
     }
@@ -156,7 +158,7 @@ export function leerHoja(filas, empleados, alias = {}, anioDefecto) {
     const hEt = horasDeTexto(f[colEtiqueta]);
     if (hEt.turno && actual) {
       const titulo = hEt.resto || tituloPendiente || actual.titulo;
-      actual = { titulo, textoFecha: actual.textoFecha, fechas: [...actual.fechas], asignaciones: [], heredaFechas: true };
+      actual = { titulo, textoFecha: actual.textoFecha, fechas: [...actual.fechas], asignaciones: [], heredaFechas: true, producto: '', observaciones: [] };
       bloques.push(actual); tituloPendiente = '';
       colsTurno = { [colEtiqueta + 1]: hEt.turno, [colEtiqueta + 2]: hEt.turno };
       continue;
@@ -171,6 +173,12 @@ export function leerHoja(filas, empleados, alias = {}, anioDefecto) {
       }
       if (cambio) continue;
     }
+    // Observaciones: textos fuera de las columnas de turno ("07:00: iniciar proceso", "18:30: Parar proceso"…)
+    const maxTurno = Math.max(...Object.keys(colsTurno).map(Number), colEtiqueta);
+    for (let c = maxTurno + 1; c < f.length; c++) {
+      const t = textoLimpio(f[c]);
+      if (t && t !== '*' && !esTituloBloque([t]) && !actual.observaciones.includes(t)) actual.observaciones.push(t);
+    }
     for (const cs of Object.keys(colsTurno)) {
       const c = +cs; const v = f[c];
       if (v === undefined || v === null || String(v).trim() === '') continue;
@@ -182,13 +190,43 @@ export function leerHoja(filas, empleados, alias = {}, anioDefecto) {
         if (prev) prev.nota = texto;
         continue;
       }
-      const a = { fila: r + 1, cargo: etiqueta, texto: String(v).replace(/\s+/g, ' ').trim(), clave: claveNombre(texto), turno: h.turno || colsTurno[c] };
+      const a = { fila: r + 1, cargo: etiqueta, texto: String(v).replace(/\s+/g, ' ').trim(), clave: claveNombre(texto), turno: h.turno || colsTurno[c],
+        nombre: textoLimpio(String(v).replace(RE_HORA, ' ').replace(/[-–]/g, ' ')) };
       if (IGNORAR.some(x => texto.startsWith(x))) a.estado = 'ignorado';
       else Object.assign(a, buscarEmpleado(texto, empleados, alias));
       actual.asignaciones.push(a);
     }
   }
   return bloques.filter(b => b.asignaciones.length);
+}
+
+function textoLimpio(v) { return String(v ?? '').replace(/\s+/g, ' ').trim(); }
+const horarioTxt = t => partesTurno(t).map(x => { const d = definicionTurno(x); return d ? `${d.ini}–${d.fin}` : x; }).join(' y ');
+const slug = s => norm(s).replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'bloque';
+
+/**
+ * Resumen de procesos por día para el calendario del APu (sin cédulas):
+ * { 'YYYY-MM-DD': { '<area>': { area, producto, observaciones, hoja, orden, turnos:[{horario, personas:[…]}] } } }
+ */
+export function armarProcesos(hojas) {
+  const out = {};
+  for (const h of hojas) h.bloques.forEach((b, i) => {
+    const turnos = [];
+    for (const a of b.asignaciones) {
+      const horario = horarioTxt(a.turno);
+      let t = turnos.find(x => x.horario === horario);
+      if (!t) turnos.push(t = { horario, personas: [] });
+      const n = a.nombre || a.texto;
+      if (n && !t.personas.includes(n)) t.personas.push(n);
+    }
+    for (const f of b.fechas) {
+      const dia = (out[f] ||= {});
+      let k = slug(b.titulo), j = 2;
+      while (dia[k]) k = slug(b.titulo) + '-' + j++;
+      dia[k] = { area: b.titulo || '', producto: b.producto || '', observaciones: b.observaciones || [], hoja: h.nombre, orden: i, turnos };
+    }
+  });
+  return out;
 }
 
 /** Convierte los bloques revisados en escrituras { 'YYYY-MM-DD/cedula': {...} } y lista conflictos */
