@@ -980,7 +980,8 @@ const PERSONAL_PATH = 'porteria/PersonalA+P';
 const TURNOS_PERSONAL = [
   ['6-1','06:00','13:00'],['1-8','13:00','20:00'],['8-3','08:00','15:00'],['10-5','22:00','05:00'],
   ['2-10','14:00','22:00'],['10-6','22:00','06:00'],['6-2','06:00','14:00'],
-  ['8-12','08:00','12:00','sábado'],['2-4','14:00','16:00','jornada partida']
+  ['8-12','08:00','12:00','sábado'],['2-4','14:00','16:00','jornada partida'],
+  ['ADM','07:30','16:30','administrativo, almuerzo 12:00–13:30'],['ADM-S','07:30','12:00','administrativo sábado']
 ];
 // Un turno puede ser de la lista ('6-1'), un horario 'HH:MM-HH:MM' (viene de la programación de producción)
 // o una jornada partida 'A+B'
@@ -1024,6 +1025,15 @@ async function renderPersonal(){
       .sort((a,b)=>(b._cerrado||'').localeCompare(a._cerrado||''));
     personalCtx.prog = p.val() || {};
     personalCtx.progAyer = pa.val() || {};
+    // Horario fijo (administrativos): sin programación semanal, el turno sale del día (L-V ADM, sábado ADM-S)
+    try{
+      const Mot = await import('./motor.js');
+      for(const [ced, emp] of Object.entries(personalCtx.empleados)){
+        if(!emp || !emp.horarioFijo || emp.activo===false) continue;
+        if(!personalCtx.prog[ced]){ const t = Mot.turnoFijo(emp, hoy); if(t) personalCtx.prog[ced] = {turno:t, fijo:true}; }
+        if(!personalCtx.progAyer[ced]){ const t = Mot.turnoFijo(emp, ayer); if(t) personalCtx.progAyer[ced] = {turno:t, fijo:true}; }
+      }
+    }catch(err){ console.error(err); }
   }catch(err){ console.error(err); toast('✗ Error al cargar el personal', 3500); }
   // Sin lista maestra todavía: se sigue registrando como antes
   if(!Object.keys(personalCtx.empleados).length){ renderModAbierto('personal'); return; }
@@ -1080,6 +1090,12 @@ function horasTrabajadas(r){
   if(typeof r.entradaTS==='number' && typeof r.salidaTS==='number') min = Math.round((r.salidaTS - r.entradaTS)/60000);
   else if(r.horaEntrada && r.horaSalida){ const a=r.horaEntrada.split(':').map(Number), b=r.horaSalida.split(':').map(Number); min = (b[0]*60+b[1]) - (a[0]*60+a[1]); if(min<0) min += 1440; }
   if(min===null) return '';
+  // Administrativo: el almuerzo (12:00–13:30) no cuenta como trabajado
+  if(r.turno==='ADM' && r.horaEntrada && r.horaSalida){
+    const aM = r.horaEntrada.split(':').map(Number), bM = r.horaSalida.split(':').map(Number);
+    const e = aM[0]*60+aM[1], s = bM[0]*60+bM[1];
+    if(s > e) min -= Math.max(0, Math.min(s, 13*60+30) - Math.max(e, 12*60));
+  }
   return `${Math.floor(min/60)} h ${String(min%60).padStart(2,'0')} min`;
 }
 

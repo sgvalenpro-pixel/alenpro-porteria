@@ -27,7 +27,11 @@ const ROLES = ['talento','contabilidad','admin','sst','samuel'];
 // Quiénes administran el PIN de los porteros: Talento Humano y COMERCIAL (dirección)
 const ADMIN_PIN = ['talento','samuel'];
 const PORTEROS = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
-const AREAS = ['PRODUCCIÓN','LABORATORIO','RECIBO','LOGÍSTICA','MANTENIMIENTO','PORTERÍA','SERVICIOS GENERALES','ADMINISTRACIÓN'];
+const AREAS = ['PRODUCCIÓN','LABORATORIO','CALIDAD','RECIBO','LOGÍSTICA','MANTENIMIENTO','CALDERA','PORTERÍA','SERVICIOS GENERALES',
+  'ADMINISTRACIÓN','COMERCIAL','CONTABILIDAD','TALENTO HUMANO','SST','COMPRAS'];
+// Solo Talento Humano (y Samuel) crea o modifica empleados: cargo, área, horario. Los demás roles los consultan.
+const EDITA_EMPLEADOS = ADMIN_PIN;
+const faltaCargoArea = e => !String(e.cargo||'').trim() || !String(e.area||'').trim();
 
 const S = { usuario: '', rol: '', tab: 'revision',
   empleados: {}, desde: '', hasta: '', marcaciones: [], programacion: {}, liq: null,
@@ -84,29 +88,41 @@ function irA(tab){
 
 // ═══ EMPLEADOS ═════════════════════════════════════════════
 function renderEmpleados(){
-  const lista = Object.values(S.empleados).sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+  const puede = EDITA_EMPLEADOS.includes(S.rol);
+  const todos = Object.values(S.empleados);
+  const nFaltan = todos.filter(e=>e.activo!==false && faltaCargoArea(e)).length;
+  const lista = todos.filter(e=>!S.soloSinCargo || (e.activo!==false && faltaCargoArea(e)))
+    .sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
+  const falta = '<span class="badge b-warn">Falta</span>';
   $('ch-content').innerHTML = `
     <div class="card card-dark"><strong>Lista maestra de empleados</strong>
-      La cédula es la llave de todo: es la que viaja en el NMBATCH a SIESA. Portería solo puede registrar a quien esté aquí.</div>
+      La cédula es la llave de todo: es la que viaja en el NMBATCH a SIESA. Portería solo puede registrar a quien esté aquí.
+      ${puede ? '' : '<br>Solo Talento Humano modifica esta lista; aquí puedes consultarla.'}</div>
     <div class="toolbar">
-      <button class="btn btn-primary" onclick="CH.formEmpleado()">+ Agregar empleado</button>
-      <label class="btn">Importar Excel<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="CH.importarEmpleados(this)"></label>
-      <span class="muted">Columnas reconocidas: CEDULA, NOMBRE, CARGO, AREA, TIPO, EMPRESA, SEXO, FECHA_NACIMIENTO, CONTROL_HORAS, AUT_TURNO, AUT_DESDE</span>
+      ${puede ? `<button class="btn btn-primary" onclick="CH.formEmpleado()">+ Agregar empleado</button>
+      <label class="btn">Importar Excel<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="CH.importarEmpleados(this)"></label>` : ''}
+      <label class="chk"><input type="checkbox" ${S.soloSinCargo?'checked':''} onchange="CH.S.soloSinCargo=this.checked;CH.renderEmpleados()"> Solo sin cargo o área (${nFaltan})</label>
+      ${puede ? '<span class="muted">Columnas reconocidas: CEDULA, NOMBRE, CARGO, AREA, TIPO, EMPRESA, SEXO, FECHA_NACIMIENTO, CONTROL_HORAS, HORARIO (ADMINISTRATIVO), AUT_TURNO, AUT_DESDE</span>' : ''}
     </div>
     ${lista.length ? `<div class="table-wrap"><table class="t"><thead><tr>
-      <th>Cédula</th><th>Nombre</th><th>Cargo</th><th>Área</th><th>Tipo</th><th>Sexo</th><th>Edad</th><th>Control de horas</th><th>Entrada anticipada</th><th>Estado</th><th></th></tr></thead><tbody>
+      <th>Cédula</th><th>Nombre</th><th>Cargo</th><th>Área</th><th>Horario</th><th>Tipo</th><th>Sexo</th><th>Edad</th><th>Control de horas</th><th>Entrada anticipada</th><th>Estado</th><th></th></tr></thead><tbody>
       ${lista.map(e=>`<tr>
-        <td>${esc(e.cedula)}</td><td>${esc(e.nombre)}</td><td>${esc(e.cargo)}</td><td>${esc(e.area)}</td><td>${esc(e.tipo)}${e.empresa?' · '+esc(e.empresa):''}</td>
+        <td>${esc(e.cedula)}</td><td>${esc(e.nombre)}</td><td>${e.cargo?esc(e.cargo):falta}</td><td>${e.area?esc(e.area):falta}</td>
+        <td>${e.horarioFijo?'<span class="badge b-ok">'+esc(e.horarioFijo==='ADMINISTRATIVO'?'Administrativo':e.horarioFijo)+'</span>':'<span class="muted">Por programación</span>'}</td>
+        <td>${esc(e.tipo)}${e.empresa?' · '+esc(e.empresa):''}</td>
         <td>${esc(e.sexo)}</td><td>${esc(edad(e.fechaNacimiento))}</td>
         <td>${e.controlHoras===false?'<span class="badge b-warn">No aplica</span>':'Sí'}</td>
         <td>${e.autorizacion?.desde?esc((e.autorizacion.turno||'')+' desde '+e.autorizacion.desde):''}</td>
         <td>${e.activo===false?'<span class="badge b-err">Inactivo</span>':'<span class="badge b-ok">Activo</span>'}</td>
-        <td><button class="btn btn-sm" onclick="CH.formEmpleado('${esc(e.cedula)}')">Editar</button></td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="loading">Aún no hay empleados. Importa el Excel con la lista o agrégalos uno por uno.</div>'}`;
+        <td>${puede?`<button class="btn btn-sm" onclick="CH.formEmpleado('${esc(e.cedula)}')">Editar</button>`:''}</td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="loading">${S.soloSinCargo ? 'Todos los empleados activos tienen cargo y área.' : 'Aún no hay empleados. Importa el Excel con la lista o agrégalos uno por uno.'}</div>`}`;
 }
 function formEmpleado(ced){
+  if(!EDITA_EMPLEADOS.includes(S.rol)){ toast('Solo Talento Humano modifica empleados'); return; }
   const e = ced ? S.empleados[ced] : {activo:true, controlHoras:true, tipo:'NÓMINA'};
-  const sel = (id, ops, v) => `<select id="${id}">${ops.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
+  // Conserva un valor que no esté en la lista (p. ej. un área importada) para no borrarlo al guardar
+  const sel = (id, ops, v, etq = o => o) => { if(v && !ops.includes(v)) ops = [...ops, v];
+    return `<select id="${id}">${ops.map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${esc(etq(o))}</option>`).join('')}</select>`; };
   $('ch-modal').innerHTML = `<div class="modal-bg"><div class="modal">
     <div class="card-title">${ced?'Editar':'Nuevo'} empleado</div>
     <div class="grid">
@@ -114,6 +130,7 @@ function formEmpleado(ced){
       <div class="field" style="grid-column:span 2"><label>Nombre completo</label><input id="em-nom" value="${esc(e.nombre)}" style="text-transform:uppercase"></div>
       <div class="field"><label>Cargo / actividad</label><input id="em-car" value="${esc(e.cargo)}" style="text-transform:uppercase"></div>
       <div class="field"><label>Área</label>${sel('em-area', ['',...AREAS], e.area||'')}</div>
+      <div class="field"><label>Horario</label>${sel('em-hor', ['', ...Object.keys(M.HORARIOS_FIJOS)], e.horarioFijo||'', o => o ? M.HORARIOS_FIJOS[o]?.nombre || o : 'Según programación (turnos)')}</div>
       <div class="field"><label>Tipo</label>${sel('em-tipo', ['NÓMINA','TEMPORAL'], e.tipo||'NÓMINA')}</div>
       <div class="field"><label>Empresa (temporales)</label><input id="em-emp" value="${esc(e.empresa)}" placeholder="LOSERCOL" style="text-transform:uppercase"></div>
       <div class="field"><label>Sexo</label>${sel('em-sexo', ['','F','M'], e.sexo||'')}</div>
@@ -131,6 +148,7 @@ function formEmpleado(ced){
 }
 const cerrarModal = () => { $('ch-modal').innerHTML=''; };
 async function guardarEmpleado(cedEdit){
+  if(!EDITA_EMPLEADOS.includes(S.rol)){ toast('Solo Talento Humano modifica empleados'); return; }
   const cedula = (cedEdit || $('em-ced').value).replace(/\D/g,'');
   const nombre = $('em-nom').value.trim().toUpperCase();
   if(!cedula || !nombre){ toast('Cédula y nombre son obligatorios'); return; }
@@ -139,6 +157,7 @@ async function guardarEmpleado(cedEdit){
   const e = { cedula, nombre, cargo: $('em-car').value.trim().toUpperCase(), area: $('em-area').value,
     tipo: $('em-tipo').value, empresa: $('em-emp').value.trim().toUpperCase(), sexo: $('em-sexo').value,
     fechaNacimiento: $('em-fn').value, controlHoras: $('em-ctrl').checked, activo: $('em-act').checked,
+    horarioFijo: $('em-hor').value || null,
     autorizacion: autH ? { turno: autT, desde: autH } : null,
     _editado: new Date().toISOString(), _editadoPor: S.usuario };
   try{ await set(ref(db, `${P_EMP}/${cedula}`), e); S.empleados[cedula]=e; cerrarModal(); toast('✓ Empleado guardado'); renderEmpleados(); }
@@ -146,6 +165,7 @@ async function guardarEmpleado(cedEdit){
 }
 async function importarEmpleados(input){
   const f = input.files[0]; if(!f) return;
+  if(!EDITA_EMPLEADOS.includes(S.rol)){ toast('Solo Talento Humano modifica empleados'); input.value=''; return; }
   try{
     const wb = XLSX.read(await f.arrayBuffer(), {type:'array', cellDates:true});
     const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:''});
@@ -165,6 +185,7 @@ async function importarEmpleados(input){
         tipo: String(r.TIPO||prev.tipo||'NÓMINA').toUpperCase(), empresa: String(r.EMPRESA||prev.empresa||'').toUpperCase(),
         sexo: String(r.SEXO||prev.sexo||'').toUpperCase().slice(0,1), fechaNacimiento: String(fn).slice(0,10),
         controlHoras: ctrl ? !['NO','N','FALSE','0'].includes(ctrl) : (prev.controlHoras!==false),
+        horarioFijo: /ADMIN/.test(String(r.HORARIO||'').toUpperCase()) ? 'ADMINISTRATIVO' : (String(r.HORARIO??'').trim()==='' ? (prev.horarioFijo||null) : null),
         autorizacion: r.AUTDESDE ? { turno: String(r.AUTTURNO||''), desde: String(r.AUTDESDE).slice(0,5) } : (prev.autorizacion||null),
         activo: prev.activo!==false, _editado: new Date().toISOString(), _editadoPor: S.usuario };
       n++;
@@ -256,10 +277,10 @@ function dibujarProgramacion(dias){
     .sort((a,b)=>(a.area||'').localeCompare(b.area||'') || (a.nombre||'').localeCompare(b.nombre||''));
   const usados = new Set(); Object.values(progEdit).forEach(d=>Object.values(d).forEach(t=>{ if(t && t!=='DESC' && !M.TURNOS[t]) usados.add(t); }));
   const lista = ['', 'DESC', ...M.TURNOS_ORDEN, ...[...usados].sort()];
-  const opciones = v => lista.map(t=>`<option value="${esc(t)}" ${t===v?'selected':''}>${t===''?'—':t==='DESC'?'Desc.':esc(M.TURNOS[t]?t:M.nombreTurno(t))}</option>`).join('');
+  const opciones = (v, fijo) => lista.map(t=>`<option value="${esc(t)}" ${t===v?'selected':''}>${t===''?(fijo?(fijo==='DESC'?'Fijo: desc.':'Fijo: '+fijo):'—'):t==='DESC'?'Desc.':esc(M.TURNOS[t]?t:M.nombreTurno(t))}</option>`).join('');
   $('ch-content').innerHTML = `
     <div class="card card-dark"><strong>Programación de turnos</strong>
-      Lo que se cargue aquí es contra lo que portería compara cada ingreso. Turnos de 12 h: programa el turno base; la novedad de 12 h la marca TH en la revisión.</div>
+      Lo que se cargue aquí es contra lo que portería compara cada ingreso. Turnos de 12 h: programa el turno base; la novedad de 12 h la marca TH en la revisión. El personal con horario fijo (administrativo) aparece como «Fijo» y no hay que programarlo; solo cambia la casilla si ese día trabaja distinto.</div>
     <div class="toolbar">
       <div class="field"><label>Semana desde (lunes)</label><input type="date" id="pg-sem" value="${S.semana}" onchange="CH.cambiarSemana(this.value)"></div>
       <div class="field"><label>Área</label><select id="pg-area" onchange="CH.S.area=this.value;CH.dibujarProgramacion(${JSON.stringify(dias).replace(/"/g,'&quot;')})">
@@ -274,7 +295,7 @@ function dibujarProgramacion(dias){
       ${dias.map(f=>`<th>${diaSem(f)} ${fechaCorta(f)}${M.esDominicalOFestivo(f)?' ★':''}</th>`).join('')}</tr></thead><tbody>
       ${emps.map(e=>`<tr><td>${esc(e.nombre)}<div class="muted">${esc(e.cargo)}</div></td><td class="muted">${esc(e.area)}</td>
         ${dias.map(f=>{ const o = progOrig[f]?.[e.cedula]; const tit = o ? [o.area, o.cargo, o.nota, o.hoja?'Excel: '+o.hoja:''].filter(Boolean).join(' · ') : '';
-          return `<td title="${esc(tit)}"><select data-f="${f}" data-c="${esc(e.cedula)}" onchange="CH.progEdit[this.dataset.f][this.dataset.c]=this.value">${opciones(progEdit[f]?.[e.cedula]||'')}</select>${o?.nota?'<div class="muted">'+esc(o.nota)+'</div>':''}</td>`; }).join('')}
+          return `<td title="${esc(tit)}"><select data-f="${f}" data-c="${esc(e.cedula)}" onchange="CH.progEdit[this.dataset.f][this.dataset.c]=this.value">${opciones(progEdit[f]?.[e.cedula]||'', M.turnoFijo(e, f))}</select>${o?.nota?'<div class="muted">'+esc(o.nota)+'</div>':''}</td>`; }).join('')}
       </tr>`).join('')}</tbody></table></div>
       <p class="muted" style="margin-top:6px">★ domingo o festivo</p>` : '<div class="loading">No hay empleados activos con control de horas en esta área.</div>'}`;
 }
@@ -518,7 +539,8 @@ function filaRevision(f){
   const corr = m.correccion ? ' <span class="badge b-warn" title="'+esc(m.correccion.motivo||'')+'">corregida</span>' : '';
   if(f.tipo==='ausencia') return `<tr><td>${diaSem(m.fecha)} ${fechaCorta(m.fecha)}</td><td>${esc(f.emp.nombre||m.cedula)}<div class="muted">${esc(m.cedula)}</div></td>
     <td>${esc(f.prog)}</td><td colspan="8">${r.alertas.map(alertaBadge).join('')}</td><td></td></tr>`;
-  const trab = ef.entradaTS && ef.salidaTS ? Math.round((ef.salidaTS-ef.entradaTS)/60000) : null;
+  // Con pausa (almuerzo del administrativo) el motor ya la descuenta
+  const trab = ef.entradaTS && ef.salidaTS ? (M.TURNOS[ef.turno]?.pausa ? f.r.trabajadoMin : Math.round((ef.salidaTS-ef.entradaTS)/60000)) : null;
   return `<tr>
     <td>${diaSem(m.fecha)} ${fechaCorta(m.fecha)}${M.esDominicalOFestivo(m.fecha)?' ★':''}</td>
     <td>${esc(f.emp.nombre||m.nombre)}<div class="muted">${esc(m.cedula)}</div></td>
@@ -746,7 +768,7 @@ function descargarRegistroExtras(){
   XLSX.writeFile(wb, `Registro_horas_extra_${S.desde}_a_${S.hasta}.xlsx`);
 }
 
-window.CH = { irA, asignarPin, formEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
+window.CH = { irA, asignarPin, formEmpleado, renderEmpleados, cerrarModal, guardarEmpleado, importarEmpleados,
   cambiarSemana, copiarSemanaAnterior, guardarProgramacion,
   abrirImportador, impHoja, impFechas, impTurno, impSel, cancelarImportacion, guardarImportacion, dibujarProgramacion, progEdit,
   cambiarPeriodo, renderRevision, actualizar, formBorrar, borrar, descargarRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,

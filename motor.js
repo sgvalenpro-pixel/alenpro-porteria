@@ -18,8 +18,25 @@ export const TURNOS = {
   '6-2':  { ini: '06:00', fin: '14:00', nombre: '6-2 · 06:00–14:00' },
   '8-12': { ini: '08:00', fin: '12:00', nombre: '8-12 · 08:00–12:00 (sábado)' },
   '2-4':  { ini: '14:00', fin: '16:00', nombre: '2-4 · 14:00–16:00 (jornada partida)' },
+  // Personal administrativo: un solo registro de entrada y salida; el almuerzo (pausa) no se paga
+  'ADM':   { ini: '07:30', fin: '16:30', pausa: ['12:00', '13:30'], nombre: 'ADM · 07:30–12:00 y 13:30–16:30 (administrativo)' },
+  'ADM-S': { ini: '07:30', fin: '12:00', nombre: 'ADM-S · 07:30–12:00 (administrativo sábado)' },
 };
-export const TURNOS_ORDEN = ['6-1', '1-8', '8-3', '10-5', '2-10', '10-6', '6-2', '8-12', '2-4'];
+export const TURNOS_ORDEN = ['6-1', '1-8', '8-3', '10-5', '2-10', '10-6', '6-2', '8-12', '2-4', 'ADM', 'ADM-S'];
+
+// Horarios fijos: el empleado no necesita programación semanal; el turno sale del día.
+// Lunes a viernes ADM (7,5 h) + sábado ADM-S (4,5 h) = 42 h semanales.
+export const HORARIOS_FIJOS = {
+  ADMINISTRATIVO: { nombre: 'Administrativo (L-V 07:30–12:00 y 13:30–16:30 · sáb 07:30–12:00)', habil: 'ADM', sabado: 'ADM-S' },
+};
+/** Turno que le toca a un empleado de horario fijo en una fecha ('DESC' domingos y festivos), o null */
+export function turnoFijo(emp, fecha, festivos = FESTIVOS) {
+  const H = emp && HORARIOS_FIJOS[emp.horarioFijo];
+  if (!H) return null;
+  if (esDominicalOFestivo(fecha, festivos)) return 'DESC';
+  const [y, mo, d] = fecha.split('-').map(Number);
+  return new Date(Date.UTC(y, mo - 1, d)).getUTCDay() === 6 ? H.sabado : H.habil;
+}
 
 /** Código de turno para un horario: el de la lista si existe ('6-1'), si no 'HH:MM-HH:MM' */
 export function codigoTurno(ini, fin) {
@@ -209,13 +226,19 @@ export function calcularDia(m, autorizacion = null, cfgIn = {}, festivos = FESTI
     const T = definicionTurno(m.turno);
     if (!T) { r.alertas.push('TURNO_DESCONOCIDO'); return r; }
     const [ini, fin] = ventana(m.fecha, T.ini, T.fin);
+    const [p0, p1] = T.pausa ? ventana(m.fecha, T.pausa[0], T.pausa[1]) : [0, 0];
+    const enPausa = (a, b) => Math.max(0, Math.min(b, p1) - Math.max(a, p0));   // ms de [a,b] dentro de la pausa
     if (Math.abs(e - ini) <= tol) e = ini;
     if (Math.abs(s - fin) <= tol) s = fin;
-    if (e > ini) r.tardanzaMin = Math.round((e - ini) / MIN);
-    if (s < fin) r.salidaAnticipadaMin = Math.round((fin - s) / MIN);
+    if (e > ini) r.tardanzaMin = Math.round((e - ini - enPausa(ini, e)) / MIN);
+    if (s < fin) r.salidaAnticipadaMin = Math.round((fin - s - enPausa(s, fin)) / MIN);
+    if (T.pausa) r.trabajadoMin = Math.round((m.salidaTS - m.entradaTS - enPausa(m.entradaTS, m.salidaTS)) / MIN);
 
     const o0 = Math.max(e, ini), o1 = Math.min(s, fin);
-    if (o1 > o0) clasificar(o0, o1, 'ord', r.min, cfg, festivos);
+    if (T.pausa) {
+      if (Math.min(o1, p0) > o0) clasificar(o0, Math.min(o1, p0), 'ord', r.min, cfg, festivos);
+      if (o1 > Math.max(o0, p1)) clasificar(Math.max(o0, p1), o1, 'ord', r.min, cfg, festivos);
+    } else if (o1 > o0) clasificar(o0, o1, 'ord', r.min, cfg, festivos);
 
     // Antes del turno
     if (e < ini) {
@@ -291,7 +314,7 @@ export function liquidarPeriodo({ marcaciones, empleados, programacion, desde, h
     const emp = empleados[m.cedula] || {};
     m.turno = equivalenteAutorizado(m.turno, emp.autorizacion);
     const r = calcularDia(m, emp.autorizacion || null, cfg, festivos);
-    const prog0 = programacion?.[m.fecha]?.[m.cedula]?.turno || null;
+    const prog0 = programacion?.[m.fecha]?.[m.cedula]?.turno || turnoFijo(emp, m.fecha, festivos);
     const prog = prog0 && prog0 !== 'DESC' ? partesTurno(prog0).map(t => equivalenteAutorizado(t, emp.autorizacion)).join('+') : prog0;
     if (!prog) r.alertas.push('NO_PROGRAMADO');
     else if (prog !== 'DESC' && !partesTurno(prog).includes(m.turno)) r.alertas.push('OTRO_TURNO');
@@ -312,6 +335,18 @@ export function liquidarPeriodo({ marcaciones, empleados, programacion, desde, h
       if (vistos.has(fecha + '|' + cedula)) continue;
       const emp = empleados[cedula] || {};
       filas.push({ tipo: 'ausencia', m: { cedula, fecha, nombre: emp.nombre || '' }, emp, prog: p.turno,
+        r: { alertas: ['AUSENTE'], min: vacio() }, horas: minutosAHoras(vacio()) });
+    }
+  }
+  // Ausencias de horario fijo (administrativos), hasta ayer: el día de hoy aún puede llegar
+  const hoy = fechaLocalHoy();
+  for (const [cedula, emp] of Object.entries(empleados || {})) {
+    if (!emp || !emp.horarioFijo || emp.activo === false || emp.controlHoras === false) continue;
+    for (let f = desde; f <= hasta && f < hoy; f = sumarDias(f, 1)) {
+      if (vistos.has(f + '|' + cedula) || programacion?.[f]?.[cedula]) continue;
+      const t = turnoFijo(emp, f, festivos);
+      if (!t || t === 'DESC') continue;
+      filas.push({ tipo: 'ausencia', m: { cedula, fecha: f, nombre: emp.nombre || '' }, emp, prog: t,
         r: { alertas: ['AUSENTE'], min: vacio() }, horas: minutosAHoras(vacio()) });
     }
   }
