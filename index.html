@@ -435,10 +435,13 @@ function cerrarSesion(){
 // Con portero activo: primero vuelve a la pantalla de cambio de portero.
 // Sin portero activo (ya en esa pantalla): vuelve al hub APu.
 function volverAtras(){
-  if(porteroActivo){
+  if(modActual==='horas'){
+    // Desde Control de Horas se vuelve a Portería: al menú de módulos si hay portero en turno,
+    // o a la pantalla de ingreso si se entró sin portero (TH / contabilidad)
+    const modal = document.getElementById('ch-modal'); if(modal) modal.innerHTML = '';
+    if(porteroActivo) showMod('home'); else location.reload();
+  }else if(porteroActivo){
     cerrarSesion();
-  }else if(modActual==='horas'){
-    location.reload();   // vuelve a la pantalla de ingreso de Portería
   }else{
     location.href = 'https://sgvalenpro-pixel.github.io/';
   }
