@@ -138,7 +138,7 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
     <button class="mod-btn" onclick="showMod('funcionarios')">🏛 Func. Públicos</button>
     <button class="mod-btn" onclick="showMod('documentos')">🚗 Docs Vehículos</button>
     <button class="mod-btn" onclick="showMod('historial')">📊 Historial y Exportar</button>
-    <button class="mod-btn" onclick="showMod('horas')">⏱ Control de Horas</button>
+    <button class="mod-btn" id="nav-horas" onclick="showMod('horas')">⏱ Control de Horas</button>
    </div>
    <button class="nav-arrow" onclick="scrollNav(160)" aria-label="Siguiente">›</button>
   </div>
@@ -201,7 +201,11 @@ const db = getDatabase(app);
 //  · Usuarios del APu: la cuenta <usuario>@apu.alenpro.co con la que ingresan al hub (sesión compartida).
 // El rol de cada cuenta está en porteria/ControlHoras/roles/{uid} y las reglas de la base lo exigen.
 // 'samuel' = COMERCIAL (dirección): acceso completo de revisión
-const ROLES_CONTROL_HORAS = ['talento','contabilidad','admin','sst','samuel'];
+// 'produccion' entra solo a la Programación (subir el Excel de producción y ajustar turnos)
+const ROLES_CONTROL_HORAS = ['talento','contabilidad','admin','sst','samuel','produccion'];
+const soloProgramacion = () => !!usuarioHub && usuarioHub.id === 'produccion';
+const nombreModHoras = () => soloProgramacion() ? 'Programación de turnos' : 'Control de Horas';
+const iconoModHoras = () => soloProgramacion() ? '📅' : '⏱';
 const HORAS_SESION = { portero: 14, otros: 12 };
 const correoPortero = (id, v) => `portero.${id}.${v}@apu.alenpro.co`;
 const claveDePin = pin => `APu-${pin}-alenpro`;
@@ -375,6 +379,7 @@ function aplicarSesion(){
   const nombre = porteroActivo || (usuarioHub ? usuarioHub.nombre + ' · APu' : 'Sin portero');
   document.getElementById('portero-activo').textContent = nombre;
   const permitidos = modulosPermitidos();
+  const nh = document.getElementById('nav-horas'); if(nh) nh.textContent = iconoModHoras() + ' ' + nombreModHoras();
   const idx = ['home','cargue','visitantes','personal','braceros','contratistas','minuta','bienes','sinpesar','agua','funcionarios','documentos','historial','horas'];
   document.querySelectorAll('.mod-btn').forEach((b,i)=>{ b.style.display = permitidos.includes(idx[i]) ? '' : 'none'; });
   document.getElementById('nav-modulos').style.display = (porteroActivo || usuarioHub) ? 'flex' : 'none';
@@ -466,7 +471,7 @@ window.showMod = function(mod){
 // ─── HOME ─────────────────────────────────────────────────
 function renderHome(){
   if(!porteroActivo && usuarioHub){
-    const mods = [{id:'historial', icon:'📊', name:'Historial y Exportar'}, ...(puedeControlHoras() ? [{id:'horas', icon:'⏱', name:'Control de Horas'}] : [])];
+    const mods = [{id:'historial', icon:'📊', name:'Historial y Exportar'}, ...(puedeControlHoras() ? [{id:'horas', icon:iconoModHoras(), name:nombreModHoras()}] : [])];
     document.getElementById('content').innerHTML = `
       <div class="card" style="background:var(--negro);border-color:var(--negro)">
         <div style="color:var(--amarillo);font-weight:700;font-size:16px">${esc(usuarioHub.nombre)}</div>

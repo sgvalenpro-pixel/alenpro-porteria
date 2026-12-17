@@ -23,7 +23,9 @@ const P_PORTEROS = 'porteria/ControlHoras/porteros';   // PIN de cada portero (s
 const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
 
 // Acceso: solo con la sesión del APu (hub) de Talento Humano, Contabilidad, Administración o SST
-const ROLES = ['talento','contabilidad','admin','sst','samuel'];
+const ROLES = ['talento','contabilidad','admin','sst','samuel','produccion'];
+// Producción solo ve y edita la Programación (sube el Excel de producción); no ve horas, liquidación ni empleados
+const SOLO_PROGRAMACION = ['produccion'];
 // Quiénes administran el PIN de los porteros: Talento Humano y COMERCIAL (dirección)
 const ADMIN_PIN = ['talento','samuel'];
 const PORTEROS = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
@@ -62,7 +64,7 @@ function renderSinAcceso(){
   $('ch-content').innerHTML = `
     <div class="card" style="max-width:460px;margin:40px auto;text-align:center">
       <div class="card-title">Acceso restringido</div>
-      <p style="font-size:14px;line-height:1.6;margin-bottom:12px">Control de Horas es para Talento Humano, Contabilidad, Administración y SST.
+      <p style="font-size:14px;line-height:1.6;margin-bottom:12px">Control de Horas es para Talento Humano, Contabilidad, Administración, SST y Producción (programación).
         Ingresa al APu con tu usuario y entra a Portería desde allí.</p>
       <a class="btn btn-primary" href="https://sgvalenpro-pixel.github.io/alenpro-hub/">Ir al APu</a>
     </div>`;
@@ -70,6 +72,11 @@ function renderSinAcceso(){
 async function iniciar(){
   $('ch-usuario').textContent = S.usuario; $('ch-tabs').style.display = 'flex';
   document.querySelectorAll('.ch-tab[data-tab=porteros]').forEach(b=>b.style.display = ADMIN_PIN.includes(S.rol) ? '' : 'none');
+  if(SOLO_PROGRAMACION.includes(S.rol)){
+    document.querySelectorAll('.ch-tab').forEach(b=>b.style.display = b.dataset.tab==='programacion' ? '' : 'none');
+    S.tab = 'programacion';
+    $('ch-titulo').textContent = '📅 Programación de turnos';
+  }
   const q = quincenaPorDefecto(); S.desde = S.desde || q.desde; S.hasta = S.hasta || q.hasta;
   S.semana = S.semana || lunesDe(hoy());
   await cargarEmpleados();
@@ -83,6 +90,8 @@ function irA(tab){
   S.tab = tab;
   document.querySelectorAll('.ch-tab').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
   if(tab==='porteros' && !ADMIN_PIN.includes(S.rol)){ tab = S.tab = 'revision'; }
+  if(SOLO_PROGRAMACION.includes(S.rol) && tab!=='programacion'){ tab = S.tab = 'programacion'; }
+  document.querySelectorAll('.ch-tab').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
   ({ revision: renderRevision, liquidacion: renderLiquidacion, programacion: renderProgramacion, empleados: renderEmpleados, porteros: renderPorteros })[tab]();
 }
 
@@ -906,7 +915,7 @@ export function montar(el, dbPorteria, sesion, config){
   if(!document.getElementById('ch-modal')){ const m=document.createElement('div'); m.id='ch-modal'; m.className='ch-modal'; document.body.appendChild(m); }
   el.innerHTML = `<div class="ch">
     <div class="card" style="background:var(--negro);border-color:var(--negro);display:flex;justify-content:space-between;align-items:center">
-      <div style="color:var(--amarillo);font-weight:700;font-size:15px">⏱ Control de Horas <span style="color:#aaa;font-weight:400;font-size:12px">· piloto</span></div>
+      <div style="color:var(--amarillo);font-weight:700;font-size:15px"><span id="ch-titulo">⏱ Control de Horas</span> <span style="color:#aaa;font-weight:400;font-size:12px">· piloto</span></div>
       <div style="color:#aaa;font-size:12px">TH: <strong id="ch-usuario" style="color:var(--amarillo)">—</strong></div></div>
     <div class="ch-tabs" id="ch-tabs" style="display:none">
       <button class="ch-tab" data-tab="revision" onclick="CH.irA('revision')">Revisión</button>
