@@ -171,6 +171,8 @@ async function retirar(ced){
     let nQ = 0;
     for(const [f, dia] of Object.entries(prog)) if(dia && dia[ced]){ upd[`${P_PROG}/${f}/${ced}`] = null; nQ++; }
     await update(ref(db), upd);
+    const fq = Object.keys(upd).filter(k=>k.startsWith(P_PROG+'/')).map(k=>k.slice(P_PROG.length+1, P_PROG.length+11));
+    if(fq.length) await sincronizarProcesos(fq, false).catch(err=>console.warn('procesos', err));
     Object.assign(e, { activo:false, retiro, historial });
     cerrarModal(); toast(`✓ ${e.nombre} retirado${nQ?` · ${nQ} turnos futuros quitados`:''}`, 3500); renderEmpleados();
   }catch(err){ console.error(err); toast('✗ No se pudo registrar el retiro', 3500); }
@@ -358,6 +360,29 @@ async function asignarPin(nombre){
 // ═══ PROGRAMACIÓN ══════════════════════════════════════════
 let progEdit = {};   // { fecha: { cedula: turno } } en pantalla
 let progOrig = {};   // lo que había en Firebase al cargar (para guardar solo cambios)
+// ─── Calendario del APu: resumen de procesos por día ───
+// fechas = días a revisar; soloFaltantes = publicar solo los días que aún no tienen resumen
+// (p. ej. programación importada antes de existir el calendario). Con soloFaltantes=false se
+// rearma el día desde la programación guardada, conservando producto y observaciones del Excel.
+async function sincronizarProcesos(fechas, soloFaltantes){
+  fechas = [...new Set(fechas)].sort(); if(!fechas.length) return 0;
+  const desde = fechas[0], hasta = fechas[fechas.length-1];
+  const [pg, pc] = await Promise.all([
+    get(query(ref(db, P_PROG), orderByKey(), startAt(desde), endAt(hasta))),
+    get(query(ref(db, P_PROCESOS), orderByKey(), startAt(desde), endAt(hasta))) ]);
+  const prog = pg.val() || {}, previos = pc.val() || {};
+  const objetivo = {}; for(const f of fechas) if(prog[f] && !(soloFaltantes && previos[f])) objetivo[f] = prog[f];
+  const nuevos = PX.procesosDesdeProgramacion(objetivo, S.empleados, previos);
+  const upd = {};
+  for(const f of fechas){
+    if(soloFaltantes && previos[f]) continue;
+    if(nuevos[f]) upd[f] = Object.fromEntries(Object.entries(nuevos[f]).map(([k,v])=>[k,{...v, publicadoPor:S.usuario, publicadoTS:Date.now()}]));
+    else if(!soloFaltantes && previos[f]) upd[f] = null;   // el día quedó sin turnos
+  }
+  if(Object.keys(upd).length) await update(ref(db, P_PROCESOS), upd);
+  return Object.keys(upd).length;
+}
+
 async function renderProgramacion(){
   $('ch-content').innerHTML = '<div class="loading">Cargando programación...</div>';
   const dias = rangoFechas(S.semana, M.sumarDias(S.semana, 6));
@@ -368,6 +393,12 @@ async function renderProgramacion(){
   progOrig = {};
   dias.forEach(f=>{ progEdit[f] = {}; progOrig[f] = {}; for(const [c,p] of Object.entries(prog[f]||{})){ progEdit[f][c] = p.turno; progOrig[f][c] = p; } });
   dibujarProgramacion(dias);
+  if(!S._procesosRevisados){
+    S._procesosRevisados = true;
+    sincronizarProcesos(rangoFechas(M.sumarDias(hoy(),-1), M.sumarDias(hoy(),45)), true)
+      .then(n=>{ if(n) toast(`📅 ${n} días publicados en el calendario del APu`, 3500); })
+      .catch(e=>console.warn('procesos', e));
+  }
 }
 function dibujarProgramacion(dias){
   // El personal administrativo (horario fijo) no lleva programación como producción: no sale en la grilla
@@ -421,7 +452,12 @@ async function guardarProgramacion(){
     }
   }
   if(!n){ toast('No hay cambios por guardar'); return; }
-  try{ await update(ref(db, P_PROG), upd); toast(`✓ ${n} cambios guardados`); renderProgramacion(); }
+  try{
+    await update(ref(db, P_PROG), upd);
+    const fechas = Object.keys(upd).map(k=>k.slice(0,10));
+    await sincronizarProcesos(fechas, false).catch(e=>{ console.error('procesos', e); toast('Se guardó, pero no se pudo actualizar el calendario', 4000); });
+    toast(`✓ ${n} cambios guardados y publicados en el calendario`); renderProgramacion();
+  }
   catch(e){ console.error(e); toast('✗ Error al guardar', 3500); }
 }
 function horarioLibre(v){

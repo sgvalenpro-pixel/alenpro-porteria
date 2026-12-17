@@ -229,6 +229,43 @@ export function armarProcesos(hojas) {
   return out;
 }
 
+/**
+ * Resumen para el calendario armado desde la programación guardada (cuando no viene del Excel,
+ * o cuando se cambió en la grilla). prog = { fecha: { cedula: {turno, area} } }.
+ * previos = procesos ya publicados: se conservan producto y observaciones del área.
+ */
+export function procesosDesdeProgramacion(prog, empleados = {}, previos = {}) {
+  const out = {};
+  for (const [f, dia] of Object.entries(prog || {})) {
+    const porArea = {};
+    for (const [ced, p] of Object.entries(dia || {})) {
+      if (!p || !p.turno || p.turno === 'DESC') continue;
+      const area = p.area || empleados[ced]?.area || 'SIN ÁREA';
+      const b = (porArea[area] ||= { area, turnos: [] });
+      for (const parte of String(p.turno).split('+')) {
+        const horario = horarioTxt(parte);
+        let t = b.turnos.find(x => x.horario === horario);
+        if (!t) b.turnos.push(t = { horario, personas: [] });
+        const n = empleados[ced]?.nombre || ced;
+        if (!t.personas.includes(n)) t.personas.push(n);
+      }
+    }
+    const areas = Object.values(porArea).sort((a, b) => a.area.localeCompare(b.area));
+    if (!areas.length) continue;
+    const ant = Object.values(previos[f] || {});
+    out[f] = {};
+    areas.forEach((b, i) => {
+      b.turnos.sort((x, y) => x.horario.localeCompare(y.horario));
+      b.turnos.forEach(t => t.personas.sort());
+      const prev = ant.find(x => norm(x.area) === norm(b.area)) || {};
+      let k = slug(b.area), j = 2;
+      while (out[f][k]) k = slug(b.area) + '-' + j++;
+      out[f][k] = { area: b.area, producto: prev.producto || '', observaciones: prev.observaciones || [], hoja: prev.hoja || '', orden: i, turnos: b.turnos, origen: 'programacion' };
+    });
+  }
+  return out;
+}
+
 /** Convierte los bloques revisados en escrituras { 'YYYY-MM-DD/cedula': {...} } y lista conflictos */
 export function armarProgramacion(hojas, extra = {}) {
   const out = {}, conflictos = [];
