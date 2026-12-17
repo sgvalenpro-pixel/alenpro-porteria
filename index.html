@@ -1003,8 +1003,8 @@ function cotejo(cedula, turno){
   const p = (f===fechaHoyCO() ? personalCtx.prog : personalCtx.progAyer)[cedula];
   if(!p || !p.turno) return {estado:'NO_PROGRAMADO', programado:'', texto:'No está programado hoy', clase:'badge-err'};
   if(p.turno==='DESC') return {estado:'DESCANSO', programado:'DESC', texto:'Programado en descanso', clase:'badge-err'};
-  if(!partesTurno(p.turno).includes(turno)) return {estado:'OTRO_TURNO', programado:p.turno, texto:`Programado en ${turnoTxt(p.turno)}`, clase:'badge-warn'};
-  return {estado:'OK', programado:p.turno, texto:'Coincide con la programación', clase:'badge-ok'};
+  if(!partesTurno(p.turno).includes(turno)) return {estado:'OTRO_TURNO', programado:p.turno, texto:`${p.fijo?'Su horario administrativo es':'Programado en'} ${turnoTxt(p.turno)}`, clase:'badge-warn'};
+  return {estado:'OK', programado:p.turno, texto: p.fijo ? 'Coincide con su horario administrativo' : 'Coincide con la programación', clase:'badge-ok'};
 }
 
 async function renderPersonal(){

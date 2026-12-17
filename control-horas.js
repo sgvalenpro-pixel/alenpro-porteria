@@ -273,14 +273,19 @@ async function renderProgramacion(){
   dibujarProgramacion(dias);
 }
 function dibujarProgramacion(dias){
-  const emps = Object.values(S.empleados).filter(e=>e.activo!==false && e.controlHoras!==false && (!S.area || e.area===S.area))
+  // El personal administrativo (horario fijo) no lleva programación como producción: no sale en la grilla
+  const base = Object.values(S.empleados).filter(e=>e.activo!==false && e.controlHoras!==false && (!S.area || e.area===S.area));
+  const nFijos = base.filter(e=>e.horarioFijo).length;
+  const emps = base.filter(e=>!e.horarioFijo || S.verFijos)
     .sort((a,b)=>(a.area||'').localeCompare(b.area||'') || (a.nombre||'').localeCompare(b.nombre||''));
   const usados = new Set(); Object.values(progEdit).forEach(d=>Object.values(d).forEach(t=>{ if(t && t!=='DESC' && !M.TURNOS[t]) usados.add(t); }));
   const lista = ['', 'DESC', ...M.TURNOS_ORDEN, ...[...usados].sort()];
   const opciones = (v, fijo) => lista.map(t=>`<option value="${esc(t)}" ${t===v?'selected':''}>${t===''?(fijo?(fijo==='DESC'?'Fijo: desc.':'Fijo: '+fijo):'—'):t==='DESC'?'Desc.':esc(M.TURNOS[t]?t:M.nombreTurno(t))}</option>`).join('');
   $('ch-content').innerHTML = `
     <div class="card card-dark"><strong>Programación de turnos</strong>
-      Lo que se cargue aquí es contra lo que portería compara cada ingreso. Turnos de 12 h: programa el turno base; la novedad de 12 h la marca TH en la revisión. El personal con horario fijo (administrativo) aparece como «Fijo» y no hay que programarlo; solo cambia la casilla si ese día trabaja distinto.</div>
+      Lo que se cargue aquí es contra lo que portería compara cada ingreso. Turnos de 12 h: programa el turno base; la novedad de 12 h la marca TH en la revisión. El personal administrativo no se programa: su horario es fijo y portería lo coteja solo.</div>
+    ${nFijos ? `<p class="muted" style="margin:0 0 8px">${nFijos} ${nFijos===1?'persona':'personas'} con horario administrativo fijo no aparecen en la grilla.
+      <label class="chk" style="display:inline-flex;margin-left:6px"><input type="checkbox" ${S.verFijos?'checked':''} onchange="CH.S.verFijos=this.checked;CH.dibujarProgramacion(${JSON.stringify(dias).replace(/"/g,'&quot;')})"> Mostrarlas para una excepción (p. ej. un día que trabajen distinto)</label></p>` : ''}
     <div class="toolbar">
       <div class="field"><label>Semana desde (lunes)</label><input type="date" id="pg-sem" value="${S.semana}" onchange="CH.cambiarSemana(this.value)"></div>
       <div class="field"><label>Área</label><select id="pg-area" onchange="CH.S.area=this.value;CH.dibujarProgramacion(${JSON.stringify(dias).replace(/"/g,'&quot;')})">
@@ -435,11 +440,15 @@ async function guardarImportacion(){
   const hojas = IMP.hojas.filter(h=>h.incluir);
   if(hojas.some(h=>h.bloques.some(b=>!b.fechas.length && b.asignaciones.some(a=>a.estado==='ok')))){ toast('Hay bloques sin fechas: escríbelas o desmarca la hoja', 4000); return; }
   const { escrituras, conflictos } = PX.armarProgramacion(hojas, { _por: S.usuario, _ts: Date.now() });
+  // Si el Excel de producción nombra a alguien con horario administrativo fijo, no se le programa
+  let nFijos = 0;
+  for(const k of Object.keys(escrituras)) if(S.empleados[k.split('/')[1]]?.horarioFijo){ delete escrituras[k]; nFijos++; }
   const n = Object.keys(escrituras).length;
   if(!n){ toast('No hay asignaciones para guardar'); return; }
   const pend = hojas.flatMap(h=>h.bloques.flatMap(b=>b.asignaciones)).filter(a=>a.estado==='sin_match'||a.estado==='ambiguo');
   let msg = `Se guardarán ${n} turnos (persona por día).`;
   if(pend.length) msg += `\n${pend.length} nombres quedan sin asignar y no se programan.`;
+  if(nFijos) msg += `\n${nFijos} casillas de personal administrativo se omiten (tienen horario fijo).`;
   if(conflictos.length) msg += `\n${conflictos.length} personas aparecen dos veces el mismo día con horario distinto; se deja el primero.`;
   if(!confirm(msg + '\n¿Continuar?')) return;
   const alias = {};
