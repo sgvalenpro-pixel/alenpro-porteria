@@ -297,6 +297,14 @@ export const TEXTO_ALERTA = {
   AUSENTE: 'Programado y no ingresó',
 };
 
+/** ¿La fecha cae dentro de la vinculación del empleado? (después del ingreso y hasta el retiro) */
+export function vinculadoEn(emp, fecha) {
+  if (!emp) return true;
+  if (emp.fechaIngreso && fecha < emp.fechaIngreso) return false;
+  if (emp.retiro && emp.retiro.fecha && fecha > emp.retiro.fecha) return false;
+  return true;
+}
+
 // ─── Liquidación de un período ────────────────────────────────
 /**
  * marcaciones: [{ key, cedula, nombre, fecha, turno, entradaTS, salidaTS, novedad, aprobadoAntes, aprobadoDespues,
@@ -334,6 +342,7 @@ export function liquidarPeriodo({ marcaciones, empleados, programacion, desde, h
       if (!p || !p.turno || p.turno === 'DESC') continue;
       if (vistos.has(fecha + '|' + cedula)) continue;
       const emp = empleados[cedula] || {};
+      if (!vinculadoEn(emp, fecha)) continue;
       filas.push({ tipo: 'ausencia', m: { cedula, fecha, nombre: emp.nombre || '' }, emp, prog: p.turno,
         r: { alertas: ['AUSENTE'], min: vacio() }, horas: minutosAHoras(vacio()) });
     }
@@ -341,9 +350,9 @@ export function liquidarPeriodo({ marcaciones, empleados, programacion, desde, h
   // Ausencias de horario fijo (administrativos), hasta ayer: el día de hoy aún puede llegar
   const hoy = fechaLocalHoy();
   for (const [cedula, emp] of Object.entries(empleados || {})) {
-    if (!emp || !emp.horarioFijo || emp.activo === false || emp.controlHoras === false) continue;
+    if (!emp || !emp.horarioFijo || emp.controlHoras === false || (emp.activo === false && !emp.retiro)) continue;
     for (let f = desde; f <= hasta && f < hoy; f = sumarDias(f, 1)) {
-      if (vistos.has(f + '|' + cedula) || programacion?.[f]?.[cedula]) continue;
+      if (vistos.has(f + '|' + cedula) || programacion?.[f]?.[cedula] || !vinculadoEn(emp, f)) continue;
       const t = turnoFijo(emp, f, festivos);
       if (!t || t === 'DESC') continue;
       filas.push({ tipo: 'ausencia', m: { cedula, fecha: f, nombre: emp.nombre || '' }, emp, prog: t,

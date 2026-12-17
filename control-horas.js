@@ -91,7 +91,10 @@ function renderEmpleados(){
   const puede = EDITA_EMPLEADOS.includes(S.rol);
   const todos = Object.values(S.empleados);
   const nFaltan = todos.filter(e=>e.activo!==false && faltaCargoArea(e)).length;
-  const lista = todos.filter(e=>!S.soloSinCargo || (e.activo!==false && faltaCargoArea(e)))
+  const ver = S.verEmp || 'activos';
+  const nAct = todos.filter(e=>e.activo!==false).length, nRet = todos.length - nAct;
+  const lista = todos.filter(e=> ver==='todos' || (ver==='activos') === (e.activo!==false))
+    .filter(e=>!S.soloSinCargo || (e.activo!==false && faltaCargoArea(e)))
     .sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
   const falta = '<span class="badge b-warn">Falta</span>';
   $('ch-content').innerHTML = `
@@ -99,7 +102,11 @@ function renderEmpleados(){
       La cédula es la llave de todo: es la que viaja en el NMBATCH a SIESA. Portería solo puede registrar a quien esté aquí.
       ${puede ? '' : '<br>Solo Talento Humano modifica esta lista; aquí puedes consultarla.'}</div>
     <div class="toolbar">
-      ${puede ? `<button class="btn btn-primary" onclick="CH.formEmpleado()">+ Agregar empleado</button>
+      <div class="field"><label>Ver</label><select onchange="CH.S.verEmp=this.value;CH.renderEmpleados()">
+        <option value="activos" ${ver==='activos'?'selected':''}>Activos (${nAct})</option>
+        <option value="retirados" ${ver==='retirados'?'selected':''}>Retirados (${nRet})</option>
+        <option value="todos" ${ver==='todos'?'selected':''}>Todos (${todos.length})</option></select></div>
+      ${puede ? `<button class="btn btn-primary" onclick="CH.formEmpleado()">+ Contratación (agregar empleado)</button>
       <label class="btn">Importar Excel<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="CH.importarEmpleados(this)"></label>` : ''}
       <label class="chk"><input type="checkbox" ${S.soloSinCargo?'checked':''} onchange="CH.S.soloSinCargo=this.checked;CH.renderEmpleados()"> Solo sin cargo o área (${nFaltan})</label>
       ${puede ? '<span class="muted">Columnas reconocidas: CEDULA, NOMBRE, CARGO, AREA, TIPO, EMPRESA, SEXO, FECHA_NACIMIENTO, CONTROL_HORAS, HORARIO (ADMINISTRATIVO), AUT_TURNO, AUT_DESDE</span>' : ''}
@@ -113,9 +120,87 @@ function renderEmpleados(){
         <td>${esc(e.sexo)}</td><td>${esc(edad(e.fechaNacimiento))}</td>
         <td>${e.controlHoras===false?'<span class="badge b-warn">No aplica</span>':'Sí'}</td>
         <td>${e.autorizacion?.desde?esc((e.autorizacion.turno||'')+' desde '+e.autorizacion.desde):''}</td>
-        <td>${e.activo===false?'<span class="badge b-err">Inactivo</span>':'<span class="badge b-ok">Activo</span>'}</td>
-        <td>${puede?`<button class="btn btn-sm" onclick="CH.formEmpleado('${esc(e.cedula)}')">Editar</button>`:''}</td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="loading">${S.soloSinCargo ? 'Todos los empleados activos tienen cargo y área.' : 'Aún no hay empleados. Importa el Excel con la lista o agrégalos uno por uno.'}</div>`}`;
+        <td>${e.activo===false
+          ? `<span class="badge b-err">Retirado</span>${e.retiro?`<div class="muted">${esc(fechaCorta(e.retiro.fecha))}/${esc((e.retiro.fecha||'').slice(2,4))} · ${esc(e.retiro.motivo)}</div>`:''}`
+          : `<span class="badge b-ok">Activo</span>${e.fechaIngreso?`<div class="muted">desde ${esc(fechaCorta(e.fechaIngreso))}/${esc(e.fechaIngreso.slice(2,4))}</div>`:''}`}</td>
+        <td style="white-space:nowrap">${!puede ? '' : e.activo===false
+          ? `<button class="btn btn-sm" onclick="CH.reintegrar('${esc(e.cedula)}')">Reintegrar</button> <button class="btn btn-sm" onclick="CH.formEliminarEmpleado('${esc(e.cedula)}')">🗑️</button>`
+          : `<button class="btn btn-sm" onclick="CH.formEmpleado('${esc(e.cedula)}')">Editar</button> <button class="btn btn-sm" onclick="CH.formRetiro('${esc(e.cedula)}')">Retirar</button>`}</td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="loading">${S.soloSinCargo ? 'Todos los empleados activos tienen cargo y área.' : ver==='retirados' ? 'No hay empleados retirados.' : 'Aún no hay empleados. Importa el Excel con la lista o agrégalos uno por uno.'}</div>`}
+    ${puede ? '<p class="muted" style="margin-top:8px">Despidos, renuncias y fin de contrato se registran con «Retirar»: la persona sale de portería y de la programación, y su historial de horas se conserva (el registro de horas extra es obligatorio, art. 162 CST). 🗑️ Eliminar es solo para un empleado creado por error.</p>' : ''}`;
+}
+
+// ─── Retiro (despido, renuncia, fin de contrato) y reintegro ──────
+const MOTIVOS_RETIRO = ['Despido','Renuncia','Terminación de contrato','Fin de contrato temporal','Pensión','Otro'];
+function formRetiro(ced){
+  if(!EDITA_EMPLEADOS.includes(S.rol)){ toast('Solo Talento Humano modifica empleados'); return; }
+  const e = S.empleados[ced]; if(!e) return;
+  $('ch-modal').innerHTML = `<div class="modal-bg"><div class="modal">
+    <div class="card-title">Retirar empleado</div>
+    <p style="margin-bottom:10px"><strong>${esc(e.nombre)}</strong> · CC ${esc(e.cedula)}${e.cargo?' · '+esc(e.cargo):''}</p>
+    <div class="grid">
+      <div class="field"><label>Último día laborado</label><input id="rt-f" type="date" value="${hoy()}"></div>
+      <div class="field"><label>Motivo</label><select id="rt-m">${MOTIVOS_RETIRO.map(m=>`<option>${m}</option>`).join('')}</select></div>
+      <div class="field" style="grid-column:1/-1"><label>Observación (opcional)</label><input id="rt-o"></div>
+    </div>
+    <p class="muted" style="margin-top:8px">Deja de aparecer en portería y en la programación, y se quitan sus turnos programados después de esa fecha. Sus registros de horas se conservan para la liquidación y el registro de extras.</p>
+    <div class="toolbar" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn" onclick="CH.cerrarModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="CH.retirar('${esc(ced)}')">Retirar</button></div>
+  </div></div>`;
+}
+async function retirar(ced){
+  if(!EDITA_EMPLEADOS.includes(S.rol)) return;
+  const e = S.empleados[ced]; const fecha = $('rt-f').value;
+  if(!e || !fecha){ toast('Indica el último día laborado'); return; }
+  const retiro = { fecha, motivo: $('rt-m').value, obs: $('rt-o').value.trim(), por: S.usuario, ts: Date.now() };
+  const historial = [...Object.values(e.historial||{}), { tipo:'retiro', ...retiro }];
+  try{
+    const upd = { [`${P_EMP}/${ced}/activo`]: false, [`${P_EMP}/${ced}/retiro`]: retiro, [`${P_EMP}/${ced}/historial`]: historial };
+    // Turnos programados después del retiro
+    const prog = (await get(query(ref(db, P_PROG), orderByKey(), startAt(M.sumarDias(fecha, 1))))).val() || {};
+    let nQ = 0;
+    for(const [f, dia] of Object.entries(prog)) if(dia && dia[ced]){ upd[`${P_PROG}/${f}/${ced}`] = null; nQ++; }
+    await update(ref(db), upd);
+    Object.assign(e, { activo:false, retiro, historial });
+    cerrarModal(); toast(`✓ ${e.nombre} retirado${nQ?` · ${nQ} turnos futuros quitados`:''}`, 3500); renderEmpleados();
+  }catch(err){ console.error(err); toast('✗ No se pudo registrar el retiro', 3500); }
+}
+async function reintegrar(ced){
+  if(!EDITA_EMPLEADOS.includes(S.rol)) return;
+  const e = S.empleados[ced]; if(!e) return;
+  if(!confirm(`¿Reintegrar a ${e.nombre}? Vuelve a aparecer en portería y en la programación desde hoy.`)) return;
+  const historial = [...Object.values(e.historial||{}), { tipo:'reintegro', fecha: hoy(), por: S.usuario, ts: Date.now() }];
+  try{
+    await update(ref(db, `${P_EMP}/${ced}`), { activo: true, retiro: null, fechaIngreso: hoy(), historial });
+    Object.assign(e, { activo:true, fechaIngreso: hoy(), historial }); delete e.retiro;
+    toast(`✓ ${e.nombre} reintegrado`); renderEmpleados();
+  }catch(err){ console.error(err); toast('✗ No se pudo reintegrar', 3500); }
+}
+// Eliminar: solo para un empleado creado por error. Queda copia en la papelera.
+function formEliminarEmpleado(ced){
+  if(!EDITA_EMPLEADOS.includes(S.rol)) return;
+  const e = S.empleados[ced]; if(!e) return;
+  $('ch-modal').innerHTML = `<div class="modal-bg"><div class="modal">
+    <div class="card-title">🗑️ Eliminar empleado</div>
+    <p style="margin-bottom:10px"><strong>${esc(e.nombre)}</strong> · CC ${esc(e.cedula)}</p>
+    <p class="muted" style="margin-bottom:10px">Úsalo solo si se creó por error (cédula o persona equivocada). Para un despido o una renuncia usa «Retirar». Sus registros de portería no se borran; queda una copia del empleado en la papelera.</p>
+    <div class="field"><label>Motivo (obligatorio)</label><input id="ee-m" placeholder="Ej.: cédula mal digitada, se creó de nuevo"></div>
+    <div class="toolbar" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn" onclick="CH.cerrarModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="CH.eliminarEmpleado('${esc(ced)}')">Eliminar</button></div>
+  </div></div>`;
+}
+async function eliminarEmpleado(ced){
+  if(!EDITA_EMPLEADOS.includes(S.rol)) return;
+  const e = S.empleados[ced]; const motivo = $('ee-m').value.trim();
+  if(!e) return; if(!motivo){ toast('Escribe el motivo'); return; }
+  try{
+    await update(ref(db), {
+      [`${P_PAPELERA}/empleado_${ced}_${Date.now()}`]: { ...e, _origen: P_EMP, _borradoPor: S.usuario, _borradoTS: Date.now(), _motivoBorrado: motivo },
+      [`${P_EMP}/${ced}`]: null });
+    delete S.empleados[ced]; cerrarModal(); toast('✓ Empleado eliminado (copia en la papelera)'); renderEmpleados();
+  }catch(err){ console.error(err); toast('✗ No se pudo eliminar', 3500); }
 }
 function formEmpleado(ced){
   if(!EDITA_EMPLEADOS.includes(S.rol)){ toast('Solo Talento Humano modifica empleados'); return; }
@@ -124,7 +209,7 @@ function formEmpleado(ced){
   const sel = (id, ops, v, etq = o => o) => { if(v && !ops.includes(v)) ops = [...ops, v];
     return `<select id="${id}">${ops.map(o=>`<option value="${esc(o)}" ${o===v?'selected':''}>${esc(etq(o))}</option>`).join('')}</select>`; };
   $('ch-modal').innerHTML = `<div class="modal-bg"><div class="modal">
-    <div class="card-title">${ced?'Editar':'Nuevo'} empleado</div>
+    <div class="card-title">${ced?'Editar empleado':'Contratación: nuevo empleado'}</div>
     <div class="grid">
       <div class="field"><label>Cédula</label><input id="em-ced" inputmode="numeric" value="${esc(e.cedula)}" ${ced?'disabled':''}></div>
       <div class="field" style="grid-column:span 2"><label>Nombre completo</label><input id="em-nom" value="${esc(e.nombre)}" style="text-transform:uppercase"></div>
@@ -135,11 +220,11 @@ function formEmpleado(ced){
       <div class="field"><label>Empresa (temporales)</label><input id="em-emp" value="${esc(e.empresa)}" placeholder="LOSERCOL" style="text-transform:uppercase"></div>
       <div class="field"><label>Sexo</label>${sel('em-sexo', ['','F','M'], e.sexo||'')}</div>
       <div class="field"><label>Fecha de nacimiento</label><input id="em-fn" type="date" value="${esc(e.fechaNacimiento)}"></div>
+      <div class="field"><label>Fecha de ingreso</label><input id="em-fi" type="date" value="${esc(e.fechaIngreso || (ced ? '' : hoy()))}"></div>
       <div class="field"><label>Entrada anticipada: turno</label>${sel('em-aut-t', ['',...M.TURNOS_ORDEN], e.autorizacion?.turno||'')}</div>
       <div class="field"><label>Entrada anticipada: desde</label><input id="em-aut-h" type="time" value="${esc(e.autorizacion?.desde)}"></div>
     </div>
     <label class="chk"><input type="checkbox" id="em-ctrl" ${e.controlHoras!==false?'checked':''}> Controla horas en portería</label>
-    <label class="chk" style="margin-top:6px"><input type="checkbox" id="em-act" ${e.activo!==false?'checked':''}> Activo</label>
     <p class="muted" style="margin-top:8px">Sexo y edad son obligatorios en el registro de horas extra (art. 162 CST). La entrada anticipada se paga como extra sin aprobación diaria (p. ej. caldera 6-1 desde 05:00).</p>
     <div class="toolbar" style="margin-top:12px;justify-content:flex-end">
       <button class="btn" onclick="CH.cerrarModal()">Cancelar</button>
@@ -152,14 +237,17 @@ async function guardarEmpleado(cedEdit){
   const cedula = (cedEdit || $('em-ced').value).replace(/\D/g,'');
   const nombre = $('em-nom').value.trim().toUpperCase();
   if(!cedula || !nombre){ toast('Cédula y nombre son obligatorios'); return; }
-  if(!cedEdit && S.empleados[cedula]){ toast('Esa cédula ya existe'); return; }
+  if(!cedEdit && S.empleados[cedula]){ toast(S.empleados[cedula].activo===false ? 'Esa cédula está en Retirados: usa «Reintegrar»' : 'Esa cédula ya existe', 4000); return; }
+  const prev = S.empleados[cedula] || {};
   const autT = $('em-aut-t').value, autH = $('em-aut-h').value;
-  const e = { cedula, nombre, cargo: $('em-car').value.trim().toUpperCase(), area: $('em-area').value,
+  const e = { ...prev, cedula, nombre, cargo: $('em-car').value.trim().toUpperCase(), area: $('em-area').value,
     tipo: $('em-tipo').value, empresa: $('em-emp').value.trim().toUpperCase(), sexo: $('em-sexo').value,
-    fechaNacimiento: $('em-fn').value, controlHoras: $('em-ctrl').checked, activo: $('em-act').checked,
+    fechaNacimiento: $('em-fn').value, fechaIngreso: $('em-fi').value || null, controlHoras: $('em-ctrl').checked,
+    activo: prev.activo !== false,
     horarioFijo: $('em-hor').value || null,
     autorizacion: autH ? { turno: autT, desde: autH } : null,
     _editado: new Date().toISOString(), _editadoPor: S.usuario };
+  if(!cedEdit) e.historial = [{ tipo:'ingreso', fecha: e.fechaIngreso || hoy(), por: S.usuario, ts: Date.now() }];
   try{ await set(ref(db, `${P_EMP}/${cedula}`), e); S.empleados[cedula]=e; cerrarModal(); toast('✓ Empleado guardado'); renderEmpleados(); }
   catch(err){ console.error(err); toast('✗ Error al guardar', 3500); }
 }
@@ -777,7 +865,7 @@ function descargarRegistroExtras(){
   XLSX.writeFile(wb, `Registro_horas_extra_${S.desde}_a_${S.hasta}.xlsx`);
 }
 
-window.CH = { irA, asignarPin, formEmpleado, renderEmpleados, cerrarModal, guardarEmpleado, importarEmpleados,
+window.CH = { irA, asignarPin, formEmpleado, renderEmpleados, formRetiro, retirar, reintegrar, formEliminarEmpleado, eliminarEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
   cambiarSemana, copiarSemanaAnterior, guardarProgramacion,
   abrirImportador, impHoja, impFechas, impTurno, impSel, cancelarImportacion, guardarImportacion, dibujarProgramacion, progEdit,
   cambiarPeriodo, renderRevision, actualizar, formBorrar, borrar, descargarRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,
