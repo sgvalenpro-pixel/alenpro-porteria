@@ -9,6 +9,7 @@ import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.
 import { initializeAuth, inMemoryPersistence, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import * as M from './motor.js';
 import * as PX from './programacion-excel.js';
+import * as FX from './formato-extras.js';
 
 let db = null;   // la entrega Portería al montar el módulo
 let firebaseConfig = null;   // para crear las cuentas internas de los porteros
@@ -20,12 +21,15 @@ const P_ALIAS = 'porteria/ControlHoras/alias';         // nombre como lo escribe
 const P_PAPELERA = 'porteria/ControlHoras/papelera';   // registros borrados (copia con motivo)
 const P_PROCESOS = 'porteria/ControlHoras/procesos';   // resumen por día que muestra el calendario del APu
 const P_PORTEROS = 'porteria/ControlHoras/porteros';   // PIN de cada portero (salt + SHA-256), lo asigna TH
-const P_MARC = 'porteria/PersonalA+P';   // lo escribe la app de Portería
+const P_MARC = 'porteria/PersonalA+P';
+const P_FIRMAS = 'porteria/ControlHoras/firmas';       // firmas digitales del FOR-TH-018 { fecha: { cedula: { trabajador, director } } }   // lo escribe la app de Portería
 
 // Acceso: solo con la sesión del APu (hub) de Talento Humano, Contabilidad, Administración o SST
 const ROLES = ['talento','contabilidad','admin','sst','samuel','produccion'];
 // Producción solo ve y edita la Programación (sube el Excel de producción); no ve horas, liquidación ni empleados
 const SOLO_PROGRAMACION = ['produccion'];
+// Quién puede recoger firmas en el FOR-TH-018 (la del trabajador se toma en su presencia; la del director es la de quien aprueba)
+const FIRMAN = ['talento','admin','samuel','produccion'];
 // Quiénes administran el PIN de los porteros: Talento Humano y COMERCIAL (dirección)
 const ADMIN_PIN = ['talento','samuel'];
 const PORTEROS = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
@@ -73,7 +77,7 @@ async function iniciar(){
   $('ch-usuario').textContent = S.usuario; $('ch-tabs').style.display = 'flex';
   document.querySelectorAll('.ch-tab[data-tab=porteros]').forEach(b=>b.style.display = ADMIN_PIN.includes(S.rol) ? '' : 'none');
   if(SOLO_PROGRAMACION.includes(S.rol)){
-    document.querySelectorAll('.ch-tab').forEach(b=>b.style.display = b.dataset.tab==='programacion' ? '' : 'none');
+    document.querySelectorAll('.ch-tab').forEach(b=>b.style.display = ['programacion','formato'].includes(b.dataset.tab) ? '' : 'none');
     S.tab = 'programacion';
     $('ch-titulo').textContent = '📅 Programación de turnos';
   }
@@ -90,9 +94,9 @@ function irA(tab){
   S.tab = tab;
   document.querySelectorAll('.ch-tab').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
   if(tab==='porteros' && !ADMIN_PIN.includes(S.rol)){ tab = S.tab = 'revision'; }
-  if(SOLO_PROGRAMACION.includes(S.rol) && tab!=='programacion'){ tab = S.tab = 'programacion'; }
+  if(SOLO_PROGRAMACION.includes(S.rol) && !['programacion','formato'].includes(tab)){ tab = S.tab = 'programacion'; }
   document.querySelectorAll('.ch-tab').forEach(b=>b.classList.toggle('active', b.dataset.tab===tab));
-  ({ revision: renderRevision, liquidacion: renderLiquidacion, programacion: renderProgramacion, empleados: renderEmpleados, porteros: renderPorteros })[tab]();
+  ({ revision: renderRevision, liquidacion: renderLiquidacion, programacion: renderProgramacion, empleados: renderEmpleados, porteros: renderPorteros, formato: renderFormato })[tab]();
 }
 
 // ═══ EMPLEADOS ═════════════════════════════════════════════
@@ -910,11 +914,154 @@ function descargarRegistroExtras(){
   XLSX.writeFile(wb, `Registro_horas_extra_${S.desde}_a_${S.hasta}.xlsx`);
 }
 
+// ═══ FOR-TH-018 / FOR-TH-019 · IMPRESIÓN Y FIRMAS ═════════
+async function cargarFirmas(){
+  try{ S.firmas = (await get(query(ref(db, P_FIRMAS), orderByKey(), startAt(S.desde), endAt(S.hasta)))).val() || {}; }
+  catch(e){ console.error(e); S.firmas = {}; toast('✗ No se pudieron leer las firmas', 3500); }
+}
+async function renderFormato(){
+  if(!S.liq) await cargarPeriodo();
+  await cargarFirmas();
+  const filas = FX.filasFormato(S.liq, S.empleados);
+  const { dias, porteros } = FX.paginas(filas);
+  const puede = FIRMAN.includes(S.rol);
+  const nFirmT = filas.filter(r=>S.firmas[r.fecha]?.[r.cedula]?.trabajador).length;
+  const nFirmD = filas.filter(r=>S.firmas[r.fecha]?.[r.cedula]?.director).length;
+  const celdaFirma = (r, tipo) => {
+    const fi = S.firmas[r.fecha]?.[r.cedula]?.[tipo];
+    if(fi){ const est = FX.estadoFirma(fi, r);
+      return `<img src="${fi.img}" alt="firma" style="max-width:110px;max-height:34px;display:block">
+        <div class="muted" style="font-size:10px">${esc(fechaCorta(M.partesLocales(fi.ts).fecha))} ${esc(hhmm(fi.ts))}${tipo==='director'&&fi.nombre?' · '+esc(fi.nombre):''}</div>
+        ${est==='cambio'?'<span class="badge b-warn">Datos cambiaron después de firmar</span>':''}
+        ${puede?`<button class="btn btn-sm" style="margin-top:3px" onclick="CH.anularFirma('${r.fecha}','${esc(r.cedula)}','${tipo}')">Anular</button>`:''}`; }
+    return puede ? `<button class="btn btn-sm ${tipo==='trabajador'?'btn-primary':''}" onclick="CH.formFirma('${r.fecha}','${esc(r.cedula)}','${tipo}')">✍️ Firmar</button>` : '<span class="muted">Sin firma</span>';
+  };
+  const fila = (r, primera) => `<tr>${primera}<td>${esc(r.jornada)}</td><td>${esc(r.ini)}</td><td>${esc(r.fin)}</td>
+    <td class="n">${num(r.hed)}</td><td class="n">${num(r.hen)}</td><td class="n"><strong>${num(r.total)}</strong></td><td>${esc(r.recargo)}</td>
+    <td>${r.autorizadas==='SI'?'<span class="badge b-ok">SI</span>':r.autorizadas==='NO'?'<span class="badge b-err">NO</span>':'<span class="badge b-warn">PARCIAL</span>'}</td>
+    <td style="min-width:160px;font-size:11px">${esc(r.obs)}</td><td>${celdaFirma(r,'trabajador')}</td><td>${celdaFirma(r,'director')}</td></tr>`;
+  const enc = '<th>Jornada</th><th>Inicio extra</th><th>Fin extra</th><th style="text-align:right">Diurnas</th><th style="text-align:right">Nocturnas</th><th style="text-align:right">Total</th><th>Recargo</th><th>Autorizadas</th><th>Observaciones</th><th>Firma trabajador</th><th>Firma director</th>';
+  $('ch-content').innerHTML = `
+    <div class="card card-dark"><strong>FOR-TH-018 · Control de horas extras</strong>
+      Una hoja por día para el personal operativo (FOR-TH-018) y una por portero (FOR-TH-019), con las extras del período.
+      Se imprimen para firmar en papel, o se firman aquí en pantalla y la firma sale en la impresión y en el Excel.</div>
+    <div class="toolbar">${barraPeriodo('formato')}
+      <button class="btn btn-primary" onclick="CH.imprimirFormato()">🖨️ Imprimir / PDF</button>
+      <button class="btn" onclick="CH.excelFormato()">⬇ Excel FOR-TH-018</button></div>
+    ${filas.length ? `<div class="muted" style="margin-bottom:8px">${filas.length} registros con extras · firmas del trabajador ${nFirmT}/${filas.length} · del director ${nFirmD}/${filas.length}${filas.some(r=>r.autorizadas!=='SI')?' · hay extras sin aprobar: apruébalas en Revisión antes de firmar':''}</div>` : ''}
+    ${!filas.length ? '<div class="loading">No hay horas extra en el período.</div>' : ''}
+    ${dias.map(d=>`<div class="card" style="padding:0;overflow:hidden"><div class="card-title" style="padding:10px 12px 0">FOR-TH-018 · ${esc(FX.fechaLarga(d.fecha))}</div>
+      <div class="table-wrap" style="border:0;border-radius:0"><table class="t"><thead><tr><th>Trabajador</th><th>Cargo</th>${enc}</tr></thead><tbody>
+      ${d.filas.map(r=>fila(r, `<td>${esc(r.nombre)}</td><td>${esc(r.cargo)}</td>`)).join('')}</tbody></table></div></div>`).join('')}
+    ${porteros.map(p=>`<div class="card" style="padding:0;overflow:hidden"><div class="card-title" style="padding:10px 12px 0">FOR-TH-019 · ${esc(p.nombre)} <span class="muted">${esc(p.cargo)}</span></div>
+      <div class="table-wrap" style="border:0;border-radius:0"><table class="t"><thead><tr><th>Fecha</th>${enc}</tr></thead><tbody>
+      ${p.filas.map(r=>fila(r, `<td>${esc(fechaCorta(r.fecha))}</td>`)).join('')}</tbody></table></div></div>`).join('')}`;
+}
+function filaFormato(fecha, ced){ return FX.filasFormato(S.liq, S.empleados).find(r=>r.fecha===fecha && r.cedula===ced); }
+function formFirma(fecha, ced, tipo){
+  if(!FIRMAN.includes(S.rol)){ toast('No tienes permiso para recoger firmas'); return; }
+  const r = filaFormato(fecha, ced); if(!r) return;
+  const trab = tipo==='trabajador';
+  $('ch-modal').innerHTML = `<div class="modal-bg"><div class="modal" style="max-width:620px">
+    <div class="card-title">✍️ Firma ${trab?'del trabajador':'del director'}</div>
+    <div style="font-size:13px;line-height:1.5;margin-bottom:8px">
+      <strong>${esc(r.nombre)}</strong> · ${esc(FX.fechaLarga(fecha))}<br>
+      Extra de ${esc(r.ini)} a ${esc(r.fin)} · diurnas ${num(r.hed)||'0'} h · nocturnas ${num(r.hen)||'0'} h · total <strong>${num(r.total)} h</strong> · autorizadas: ${r.autorizadas}</div>
+    ${trab ? `<p class="muted" style="margin-bottom:8px">Pásale el equipo a ${esc(r.nombre.split(' ').slice(-2).join(' ')||r.nombre)}. Al firmar, el trabajador confirma que las horas extra registradas son correctas.</p>`
+           : `<div class="field"><label>Nombre de quien firma como director</label><input id="fi-nom" value="${esc(S.usuario)}"></div>
+              ${r.autorizadas!=='SI'?'<p class="muted" style="color:#856404">Ojo: hay extras sin aprobar en este registro. La firma no las aprueba; apruébalas en Revisión.</p>':''}`}
+    <canvas id="fi-pad" style="width:100%;height:190px;border:2px dashed #999;border-radius:8px;touch-action:none;background:#fff;display:block"></canvas>
+    <div class="muted" style="margin-top:4px">Firme con el dedo, el lápiz o el mouse dentro del recuadro.</div>
+    <div class="toolbar" style="margin-top:12px;justify-content:space-between">
+      <button class="btn" onclick="CH.limpiarFirma()">Borrar</button>
+      <div style="display:flex;gap:8px"><button class="btn" onclick="CH.cerrarModal()">Cancelar</button>
+      <button class="btn btn-primary" onclick="CH.guardarFirma('${fecha}','${esc(ced)}','${tipo}')">Guardar firma</button></div></div>
+  </div></div>`;
+  iniciarPad($('fi-pad'));
+}
+let pad = null;
+function iniciarPad(cv){
+  const dpr = window.devicePixelRatio || 1, rc = cv.getBoundingClientRect();
+  cv.width = Math.round(rc.width * dpr); cv.height = Math.round(rc.height * dpr);
+  const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0a1f5c';
+  pad = { cv, ctx, trazos: 0, ultimo: null };
+  const pos = e => { const b = cv.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); pad.ultimo = pos(e); pad.trazos++; ctx.beginPath(); ctx.arc(pad.ultimo[0], pad.ultimo[1], 1.1, 0, Math.PI*2); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); e.preventDefault(); };
+  cv.onpointermove = e => { if(!pad.ultimo) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(...pad.ultimo); ctx.lineTo(...p); ctx.stroke(); pad.ultimo = p; pad.largo = (pad.largo||0) + 1; e.preventDefault(); };
+  cv.onpointerup = cv.onpointercancel = () => { pad.ultimo = null; };
+}
+function limpiarFirma(){ if(!pad) return; pad.ctx.clearRect(0, 0, pad.cv.width, pad.cv.height); pad.trazos = 0; pad.largo = 0; }
+/** Recorta la firma al área dibujada y la reduce (PNG liviano para la base de datos) */
+function firmaPNG(){
+  const { cv } = pad, c = cv.getContext('2d'), { width:w, height:h } = cv, d = c.getImageData(0,0,w,h).data;
+  let x0=w, y0=h, x1=-1, y1=-1;
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++) if(d[(y*w+x)*4+3] > 20){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+  if(x1 < 0) return null;
+  const m = 6; x0=Math.max(0,x0-m); y0=Math.max(0,y0-m); x1=Math.min(w-1,x1+m); y1=Math.min(h-1,y1+m);
+  const esc2 = Math.min(1, 360/(x1-x0+1), 110/(y1-y0+1));
+  const out = document.createElement('canvas'); out.width = Math.max(1, Math.round((x1-x0+1)*esc2)); out.height = Math.max(1, Math.round((y1-y0+1)*esc2));
+  out.getContext('2d').drawImage(cv, x0, y0, x1-x0+1, y1-y0+1, 0, 0, out.width, out.height);
+  return out.toDataURL('image/png');
+}
+async function guardarFirma(fecha, ced, tipo){
+  if(!FIRMAN.includes(S.rol) || !pad) return;
+  if(!pad.trazos || (pad.largo||0) < 8){ toast('Falta la firma'); return; }
+  const r = filaFormato(fecha, ced); if(!r) return;
+  const img = firmaPNG(); if(!img){ toast('Falta la firma'); return; }
+  const nombre = tipo==='director' ? ($('fi-nom').value.trim() || S.usuario) : r.nombre;
+  const fi = { img, ts: Date.now(), rol: tipo, nombre, cedula: tipo==='trabajador' ? ced : null, recogidaPor: S.usuario, huella: r.huella,
+    equipo: (navigator.userAgent||'').slice(0,140) };
+  try{
+    await set(ref(db, `${P_FIRMAS}/${fecha}/${ced}/${tipo}`), fi);
+    ((S.firmas[fecha] ||= {})[ced] ||= {})[tipo] = fi;
+    cerrarModal(); toast('✓ Firma guardada'); renderFormato();
+  }catch(e){ console.error(e); toast('✗ No se pudo guardar la firma', 3500); }
+}
+async function anularFirma(fecha, ced, tipo){
+  if(!FIRMAN.includes(S.rol)) return;
+  const fi = S.firmas[fecha]?.[ced]?.[tipo]; if(!fi) return;
+  const motivo = prompt('Motivo para anular la firma (queda copia en la papelera):'); if(!motivo || !motivo.trim()) return;
+  try{
+    await update(ref(db), { [`${P_PAPELERA}/firma_${fecha}_${ced}_${tipo}_${Date.now()}`]: { ...fi, _origen: `${P_FIRMAS}/${fecha}/${ced}/${tipo}`, _borradoPor: S.usuario, _borradoTS: Date.now(), _motivoBorrado: motivo.trim() },
+      [`${P_FIRMAS}/${fecha}/${ced}/${tipo}`]: null });
+    delete S.firmas[fecha][ced][tipo]; toast('Firma anulada'); renderFormato();
+  }catch(e){ console.error(e); toast('✗ No se pudo anular', 3500); }
+}
+const urlLogo = () => new URL('./logo-alenpro.png', import.meta.url).href;
+async function logoDataURL(){
+  const b = await (await fetch(urlLogo())).blob();
+  return await new Promise(res=>{ const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); });
+}
+async function imprimirFormato(){
+  const w = window.open('', '_blank');
+  if(!w){ toast('Permite las ventanas emergentes para imprimir', 4000); return; }
+  w.document.write('<p style="font-family:Arial;padding:20px">Preparando el formato…</p>');
+  const { dias, porteros } = FX.paginas(FX.filasFormato(S.liq, S.empleados));
+  const html = FX.htmlImpresion({ dias, porteros, firmas: S.firmas, logo: await logoDataURL(), generadoPor: S.usuario, desde: S.desde, hasta: S.hasta });
+  w.document.open(); w.document.write(html); w.document.close();
+}
+function cargarExcelJS(){
+  if(window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  return new Promise((ok, mal)=>{ const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+    s.onload = () => ok(window.ExcelJS); s.onerror = mal; document.head.appendChild(s); });
+}
+async function excelFormato(){
+  try{
+    toast('Generando Excel…');
+    const ExcelJS = await cargarExcelJS();
+    const { dias, porteros } = FX.paginas(FX.filasFormato(S.liq, S.empleados));
+    const logo = await logoDataURL();
+    const buf = await FX.excelFormato(ExcelJS, { dias, porteros, firmas: S.firmas, logoBase64: logo });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `FOR-TH-018_horas_extras_${S.desde}_a_${S.hasta}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  }catch(e){ console.error(e); toast('✗ No se pudo generar el Excel', 3500); }
+}
+
 window.CH = { irA, asignarPin, formEmpleado, renderEmpleados, formRetiro, retirar, reintegrar, formEliminarEmpleado, eliminarEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
   cambiarSemana, copiarSemanaAnterior, guardarProgramacion,
   abrirImportador, impHoja, impFechas, impTurno, impSel, cancelarImportacion, guardarImportacion, dibujarProgramacion, progEdit,
   cambiarPeriodo, renderRevision, actualizar, formBorrar, borrar, descargarRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,
-  formMarcacionManual, guardarMarcacionManual, descargarHoras, descargarNMBATCH, descargarRegistroExtras, S };
+  formMarcacionManual, guardarMarcacionManual, descargarHoras, descargarNMBATCH, descargarRegistroExtras, renderFormato, formFirma, limpiarFirma, guardarFirma, anularFirma, imprimirFormato, excelFormato, S };
 
 
 const CSS = `
@@ -956,6 +1103,7 @@ export function montar(el, dbPorteria, sesion, config){
     <div class="ch-tabs" id="ch-tabs" style="display:none">
       <button class="ch-tab" data-tab="revision" onclick="CH.irA('revision')">Revisión</button>
       <button class="ch-tab" data-tab="liquidacion" onclick="CH.irA('liquidacion')">Liquidación SIESA</button>
+      <button class="ch-tab" data-tab="formato" onclick="CH.irA('formato')">FOR-TH-018 · Firmas</button>
       <button class="ch-tab" data-tab="programacion" onclick="CH.irA('programacion')">Programación</button>
       <button class="ch-tab" data-tab="empleados" onclick="CH.irA('empleados')">Empleados</button>
       <button class="ch-tab" data-tab="porteros" onclick="CH.irA('porteros')" style="display:none">Porteros (PIN)</button>

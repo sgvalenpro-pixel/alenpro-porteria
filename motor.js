@@ -269,6 +269,14 @@ export function calcularDia(m, autorizacion = null, cfgIn = {}, festivos = FESTI
 
   for (const [a, b] of extras) clasificar(a, b, 'extra', r.min, cfg, festivos);
 
+  // Tramos de extra para el FOR-TH-018: aprobados (exactos) y pendientes (desde la marcación real)
+  r.minPendiente = vacio();
+  r.tramosExtra = extras.map(([a, b]) => ({ desde: a, hasta: b, estado: 'aprobada' }));
+  if (r.pendienteAntesMin > 0) r.tramosExtra.push({ desde: m.entradaTS, hasta: m.entradaTS + r.pendienteAntesMin * MIN, estado: 'pendiente' });
+  if (r.pendienteDespuesMin > 0) r.tramosExtra.push({ desde: m.salidaTS - r.pendienteDespuesMin * MIN, hasta: m.salidaTS, estado: 'pendiente' });
+  for (const t of r.tramosExtra) if (t.estado === 'pendiente') clasificar(t.desde, t.hasta, 'extra', r.minPendiente, cfg, festivos);
+  r.tramosExtra.sort((x, y) => x.desde - y.desde);
+
   const extraTotal = r.extraAntesMin + r.extraDespuesMin;
   if (r.tardanzaMin > 0) r.alertas.push('TARDANZA');
   if (r.salidaAnticipadaMin > 0) r.alertas.push('SALIDA_ANTICIPADA');
