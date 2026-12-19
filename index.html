@@ -155,10 +155,6 @@ html,body{min-height:100%;background:var(--gris);font-family:-apple-system,Blink
           <label>Portero de turno</label>
           <select id="sel-portero">
             <option value="">— Seleccionar —</option>
-            <option>JAVIER JIMENEZ</option>
-            <option>JAVIER GARZON</option>
-            <option>JUAN CARLOS MERCHAN</option>
-            <option>GILBERTO ESCOBAR</option>
           </select>
         </div>
         <div class="field">
@@ -223,7 +219,29 @@ function modulosPermitidos(){
   if(usuarioHub) return ['home','historial', ...(puedeControlHoras() ? ['horas'] : [])];
   return ['home'];
 }
-const idPortero = n => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+// Porteros: la lista sale de los empleados que TH registra con área o cargo de portería y a quienes les asigna PIN
+// (porterosPublico/{cédula} = {v, nombre}); no hay nombres fijos en el código.
+let listaPorteros = [], porterosCargados = false;   // [{ced, nombre}]
+const MSG_SIN_PORTEROS = 'Aún no hay porteros con PIN. Talento Humano los asigna en Control de Horas.';
+async function cargarPorteros(){
+  try{
+    const pub = (await get(ref(db, 'porteria/ControlHoras/porterosPublico'))).val() || {};
+    listaPorteros = Object.entries(pub).filter(([,x])=>x && x.v && x.nombre)
+      .map(([ced,x])=>({ ced, nombre: x.nombre })).sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  }catch(e){ console.error(e); }
+  porterosCargados = true;
+  llenarSelectPorteros();
+}
+function llenarSelectPorteros(){
+  document.querySelectorAll('#sel-portero').forEach(sel=>{
+    const v = sel.value;
+    sel.innerHTML = '<option value="">— Seleccionar —</option>' + listaPorteros.map(p=>`<option value="${esc(p.ced)}">${esc(p.nombre)}</option>`).join('');
+    if(v) sel.value = v;
+  });
+  const m = document.getElementById('login-msg');
+  if(porterosCargados && !listaPorteros.length) msgLogin(MSG_SIN_PORTEROS);
+  else if(m && m.textContent === MSG_SIN_PORTEROS) msgLogin('');
+}
 let modActual = 'home';
 
 // ─── MÓDULOS (config para Historial y Exportar) ───────────
@@ -344,7 +362,7 @@ function bloqueoLogin(){
   try{ return JSON.parse(localStorage.getItem('porteria_intentos') || '{"n":0,"hasta":0}'); }catch(e){ return {n:0, hasta:0}; }
 }
 async function iniciarSesion(){
-  const p = document.getElementById('sel-portero').value;
+  const p = document.getElementById('sel-portero').value;   // cédula
   const pin = (document.getElementById('pin-portero')?.value || '').trim();
   if(!p){ msgLogin('Selecciona tu nombre'); return; }
   if(!/^\d{4}$/.test(pin)){ msgLogin('Ingresa tu PIN de 4 dígitos'); return; }
@@ -353,10 +371,10 @@ async function iniciarSesion(){
   const btn = document.getElementById('btn-iniciar'); if(btn) btn.disabled = true;
   msgLogin('');
   try{
-    const pub = (await get(ref(db, 'porteria/ControlHoras/porterosPublico/' + idPortero(p)))).val();
+    const pub = (await get(ref(db, 'porteria/ControlHoras/porterosPublico/' + p))).val();
     if(!pub || !pub.v){ msgLogin('Aún no tienes PIN. Pídelo a Talento Humano.'); return; }
     localStorage.setItem('apu_auth_ts', String(Date.now()));
-    await signInWithEmailAndPassword(auth, correoPortero(idPortero(p), pub.v), claveDePin(pin));
+    await signInWithEmailAndPassword(auth, correoPortero(p, pub.v), claveDePin(pin));
     localStorage.removeItem('porteria_intentos');
     // onAuthStateChanged completa el ingreso
   }catch(e){
@@ -395,6 +413,9 @@ setInterval(()=>{
 
 // Sesión: la decide Firebase Authentication (y el rol guardado en la base)
 let primeraVez = true;
+// Copia del formulario de ingreso (el contenido de la página se reemplaza al navegar)
+const LOGIN_HTML = document.getElementById('login-screen')?.outerHTML || '';
+cargarPorteros();
 onAuthStateChanged(auth, async (user)=>{
   porteroActivo = ''; usuarioHub = null;
   if(user){
@@ -485,7 +506,8 @@ function renderHome(){
     return;
   }
   if(!porteroActivo){
-    document.getElementById('content').innerHTML = document.getElementById('login-screen').outerHTML;
+    document.getElementById('content').innerHTML = LOGIN_HTML;
+    llenarSelectPorteros();
     return;
   }
   const mods = [
@@ -542,7 +564,7 @@ async function cerrarSesion(){
   localStorage.removeItem('apu_auth_ts');
   document.getElementById('portero-activo').textContent = 'Sin portero';
   document.getElementById('nav-modulos').style.display = 'none';
-  document.getElementById('content').innerHTML = document.getElementById('login-screen')?.outerHTML || '<div class="loading">Recargando...</div>';
+  document.getElementById('content').innerHTML = LOGIN_HTML || '<div class="loading">Recargando...</div>';
   location.reload();
 }
 
@@ -566,7 +588,7 @@ function volverAtras(){
 
 // ─── PORTERO SELECT OPTIONS ───────────────────────────────
 function porteroOptions(selected=''){
-  const porteros = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
+  const porteros = [...new Set([...listaPorteros.map(p=>p.nombre), ...(selected ? [selected] : [])])];
   return '<option value="">— Seleccionar —</option>' + porteros.map(p=>`<option ${p===selected?'selected':''}>${p}</option>`).join('');
 }
 function selOptions(opciones, selected=''){

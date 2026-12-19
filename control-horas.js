@@ -32,7 +32,6 @@ const SOLO_PROGRAMACION = ['produccion'];
 const FIRMAN = ['talento','admin','samuel','produccion'];
 // Quiénes administran el PIN de los porteros: Talento Humano y COMERCIAL (dirección)
 const ADMIN_PIN = ['talento','samuel'];
-const PORTEROS = ['JAVIER JIMENEZ','JAVIER GARZON','JUAN CARLOS MERCHAN','GILBERTO ESCOBAR'];
 const AREAS = ['PRODUCCIÓN','LABORATORIO','CALIDAD','RECIBO','LOGÍSTICA','MANTENIMIENTO','CALDERA','PORTERÍA','SERVICIOS GENERALES',
   'ADMINISTRACIÓN','COMERCIAL','CONTABILIDAD','TALENTO HUMANO','SST','COMPRAS'];
 // Solo Talento Humano (y Samuel) crea o modifica empleados: cargo, área, horario. Los demás roles los consultan.
@@ -177,8 +176,9 @@ async function retirar(ced){
     await update(ref(db), upd);
     const fq = Object.keys(upd).filter(k=>k.startsWith(P_PROG+'/')).map(k=>k.slice(P_PROG.length+1, P_PROG.length+11));
     if(fq.length) await sincronizarProcesos(fq, false).catch(err=>console.warn('procesos', err));
+    const sinAcceso = await revocarPortero(ced).catch(err=>{ console.warn('portero', err); return false; });
     Object.assign(e, { activo:false, retiro, historial });
-    cerrarModal(); toast(`✓ ${e.nombre} retirado${nQ?` · ${nQ} turnos futuros quitados`:''}`, 3500); renderEmpleados();
+    cerrarModal(); toast(`✓ ${e.nombre} retirado${nQ?` · ${nQ} turnos futuros quitados`:''}${sinAcceso?' · acceso de portería quitado':''}`, 3500); renderEmpleados();
   }catch(err){ console.error(err); toast('✗ No se pudo registrar el retiro', 3500); }
 }
 async function reintegrar(ced){
@@ -304,7 +304,7 @@ async function importarEmpleados(input){
 // ═══ PORTEROS (solo Talento Humano) ═══════════════════════
 // Cada portero tiene una cuenta interna de Firebase (portero.<id>.<versión>@apu.alenpro.co) cuya contraseña
 // sale de su PIN. Asignar un PIN nuevo crea la versión siguiente y retira el rol de la anterior.
-const idPortero = n => String(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+// El portero se identifica por su cédula: el nombre puede cambiar y las personas se reemplazan.
 const correoPortero = (id, v) => `portero.${id}.${v}@apu.alenpro.co`;
 const claveDePin = pin => `APu-${pin}-alenpro`;
 async function renderPorteros(){
@@ -312,23 +312,31 @@ async function renderPorteros(){
   let regs = {};
   try{ regs = (await get(ref(db, P_PORTEROS))).val() || {}; }catch(e){ console.error(e); toast('✗ No se pudo leer la lista de porteros', 3500); }
   const fecha = ts => ts ? new Date(ts - 5*3600*1000).toISOString().slice(0,16).replace('T',' ') : '';
+  // Porteros = empleados activos con área o cargo de portería; más quien aún tenga acceso aunque ya no lo sea
+  const activos = Object.values(S.empleados).filter(e=>e.activo!==false && FX.esPortero(e));
+  const conAcceso = Object.entries(regs).filter(([ced,r])=>r && r.uid && !activos.some(e=>e.cedula===ced))
+    .map(([ced,r])=>({ cedula: ced, nombre: S.empleados[ced]?.nombre || r.nombre, sobra: true }));
+  const lista = [...activos, ...conAcceso].sort((a,b)=>(a.nombre||'').localeCompare(b.nombre||''));
   $('ch-content').innerHTML = `
     <div class="card card-dark"><strong>PIN de los porteros</strong>
-      Cada portero entra a Portería con su nombre y este PIN de 4 dígitos. Firebase lo verifica en su servidor; nadie puede leerlo. Si alguien lo olvida, asígnale uno nuevo.</div>
-    <div class="table-wrap" style="max-height:none"><table class="t"><thead><tr><th>Portero</th><th>Estado</th><th>Nuevo PIN</th><th>Confirmar</th><th></th></tr></thead><tbody>
-    ${PORTEROS.map(n=>{ const id = idPortero(n), r = regs[id]; const activo = r && r.uid;
-      return `<tr><td><strong>${esc(n)}</strong></td>
+      Aquí aparecen los empleados activos con área o cargo de portería. Para un portero nuevo, regístralo en Empleados con «+ Contratación» y área PORTERÍA, y asígnale aquí su PIN.
+      Cada portero entra a Portería con su nombre y este PIN de 4 dígitos; nadie puede leerlo. Si alguien lo olvida, asígnale uno nuevo.</div>
+    ${lista.length ? `<div class="table-wrap" style="max-height:none"><table class="t"><thead><tr><th>Portero</th><th>Estado</th><th>Nuevo PIN</th><th>Confirmar</th><th></th></tr></thead><tbody>
+    ${lista.map(e=>{ const id = e.cedula, r = regs[id]; const activo = r && r.uid;
+      return `<tr><td><strong>${esc(e.nombre)}</strong><div class="muted">CC ${esc(id)}${e.sobra?' · ya no figura como portero activo':''}</div></td>
         <td>${activo ? `<span class="badge b-ok">PIN asignado</span><div class="muted">${esc(r.asignadoPor||'')} · ${esc(fecha(r.ts))}</div>` : '<span class="badge b-err">Sin PIN — no puede ingresar</span>'}</td>
-        <td><input id="pin1-${id}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px"></td>
-        <td><input id="pin2-${id}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px"></td>
-        <td><button class="btn btn-sm btn-primary" id="btn-pin-${id}" onclick="CH.asignarPin('${esc(n)}')">${activo?'Cambiar PIN':'Asignar PIN'}</button></td></tr>`; }).join('')}
-    </tbody></table></div>
-    <p class="muted" style="margin-top:8px">Entrégale el PIN a cada portero en persona. Tras 5 intentos fallidos, Portería bloquea el ingreso por 5 minutos en ese equipo, y Firebase bloquea por su lado los intentos repetidos.</p>`;
+        <td>${e.sobra?'':`<input id="pin1-${esc(id)}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px">`}</td>
+        <td>${e.sobra?'':`<input id="pin2-${esc(id)}" type="password" inputmode="numeric" maxlength="4" style="width:90px;padding:6px;border:1px solid var(--gris2);border-radius:6px;letter-spacing:4px">`}</td>
+        <td style="white-space:nowrap">${e.sobra?'':`<button class="btn btn-sm btn-primary" id="btn-pin-${esc(id)}" onclick="CH.asignarPin('${esc(id)}')">${activo?'Cambiar PIN':'Asignar PIN'}</button>`}
+          ${activo?` <button class="btn btn-sm" onclick="CH.quitarAccesoPortero('${esc(id)}')">Quitar acceso</button>`:''}</td></tr>`; }).join('')}
+    </tbody></table></div>` : '<div class="loading">No hay empleados activos con área o cargo de portería. Regístralos en Empleados.</div>'}
+    <p class="muted" style="margin-top:8px">Entrégale el PIN a cada portero en persona. Al retirar a un portero en Empleados, su acceso se quita solo. Tras 5 intentos fallidos, Portería bloquea el ingreso por 5 minutos en ese equipo.</p>`;
 }
-async function asignarPin(nombre){
+async function asignarPin(ced){
   if(!ADMIN_PIN.includes(S.rol)){ toast('Solo Talento Humano asigna PIN'); return; }
   if(!firebaseConfig){ toast('Falta la configuración de Firebase'); return; }
-  const id = idPortero(nombre);
+  const emp = S.empleados[ced]; if(!emp){ toast('Ese empleado no está en la lista'); return; }
+  const id = ced, nombre = emp.nombre;
   const a = $('pin1-'+id).value.trim(), b = $('pin2-'+id).value.trim();
   if(!/^\d{4}$/.test(a)){ toast('El PIN debe tener 4 dígitos'); return; }
   if(a!==b){ toast('Los dos PIN no coinciden'); return; }
@@ -346,7 +354,7 @@ async function asignarPin(nombre){
     await signOut(auth2);
     const cambios = {
       [`porteros/${id}`]: { nombre, v, uid, asignadoPor: S.usuario, ts: Date.now() },
-      [`porterosPublico/${id}`]: { v },
+      [`porterosPublico/${id}`]: { v, nombre },
       [`roles/${uid}`]: { rol: 'portero', nombre },
     };
     if(prev.uid && prev.uid !== uid) cambios[`roles/${prev.uid}`] = null;   // el PIN anterior deja de servir
@@ -359,6 +367,22 @@ async function asignarPin(nombre){
     if(app2) deleteApp(app2).catch(()=>{});
     if(btn) btn.disabled = false;
   }
+}
+/** Quita el acceso de un portero: deja de salir en el ingreso y su cuenta pierde el rol */
+async function revocarPortero(ced){
+  const r = (await get(ref(db, `${P_PORTEROS}/${ced}`))).val();
+  if(!r || !r.uid) return false;
+  await update(ref(db, 'porteria/ControlHoras'), {
+    [`porterosPublico/${ced}`]: null, [`roles/${r.uid}`]: null,
+    [`porteros/${ced}/uid`]: null, [`porteros/${ced}/retiradoPor`]: S.usuario, [`porteros/${ced}/retiradoTS`]: Date.now() });
+  return true;
+}
+async function quitarAccesoPortero(ced){
+  if(!ADMIN_PIN.includes(S.rol)) return;
+  const nombre = S.empleados[ced]?.nombre || ced;
+  if(!confirm(`¿Quitar el acceso a Portería de ${nombre}? Su PIN deja de servir.`)) return;
+  try{ await revocarPortero(ced); toast('Acceso quitado'); renderPorteros(); }
+  catch(e){ console.error(e); toast('✗ No se pudo quitar el acceso', 3500); }
 }
 
 // ═══ PROGRAMACIÓN ══════════════════════════════════════════
@@ -1057,7 +1081,7 @@ async function excelFormato(){
   }catch(e){ console.error(e); toast('✗ No se pudo generar el Excel', 3500); }
 }
 
-window.CH = { irA, asignarPin, formEmpleado, renderEmpleados, formRetiro, retirar, reintegrar, formEliminarEmpleado, eliminarEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
+window.CH = { irA, asignarPin, quitarAccesoPortero, formEmpleado, renderEmpleados, formRetiro, retirar, reintegrar, formEliminarEmpleado, eliminarEmpleado, cerrarModal, guardarEmpleado, importarEmpleados,
   cambiarSemana, copiarSemanaAnterior, guardarProgramacion,
   abrirImportador, impHoja, impFechas, impTurno, impSel, cancelarImportacion, guardarImportacion, dibujarProgramacion, progEdit,
   cambiarPeriodo, renderRevision, actualizar, formBorrar, borrar, descargarRevision, aprobar, marcarNovedad, formCorreccion, guardarCorreccion, quitarCorreccion,
