@@ -30,6 +30,10 @@ const ROLES = ['talento','contabilidad','admin','sst','samuel','produccion'];
 const SOLO_PROGRAMACION = ['produccion'];
 // Quién puede recoger firmas en el FOR-TH-018 (la del trabajador se toma en su presencia; la del director es la de quien aprueba)
 const FIRMAN = ['talento','admin','samuel','produccion'];
+// Quién sube y modifica la programación: Producción (responsable) y Talento Humano (respaldo si Producción no puede).
+// Los demás roles la consultan.
+const EDITA_PROGRAMACION = ['produccion','talento','samuel'];
+const puedeProgramar = () => EDITA_PROGRAMACION.includes(S.rol);
 // Quiénes administran el PIN de los porteros: Talento Humano y COMERCIAL (dirección)
 const ADMIN_PIN = ['talento','samuel'];
 const AREAS = ['PRODUCCIÓN','LABORATORIO','CALIDAD','RECIBO','LOGÍSTICA','MANTENIMIENTO','CALDERA','PORTERÍA','SERVICIOS GENERALES',
@@ -437,8 +441,10 @@ function dibujarProgramacion(dias){
   const usados = new Set(); Object.values(progEdit).forEach(d=>Object.values(d).forEach(t=>{ if(t && t!=='DESC' && !M.TURNOS[t]) usados.add(t); }));
   const lista = ['', 'DESC', ...M.TURNOS_ORDEN, ...[...usados].sort()];
   const opciones = (v, fijo) => lista.map(t=>`<option value="${esc(t)}" ${t===v?'selected':''}>${t===''?(fijo?(fijo==='DESC'?'Fijo: desc.':'Fijo: '+fijo):'—'):t==='DESC'?'Desc.':esc(M.TURNOS[t]?t:M.nombreTurno(t))}</option>`).join('');
+  const edita = puedeProgramar();
   $('ch-content').innerHTML = `
     <div class="card card-dark"><strong>Programación de turnos</strong>
+      ${edita ? 'Producción sube la programación (producción y portería); Talento Humano también puede hacerlo si Producción no puede.' : 'Solo consulta: la programación la sube Producción, y Talento Humano como respaldo.'}
       Lo que se cargue aquí es contra lo que portería compara cada ingreso. Turnos de 12 h: programa el turno base; la novedad de 12 h la marca TH en la revisión. El personal administrativo no se programa: su horario es fijo y portería lo coteja solo.</div>
     ${nFijos ? `<p class="muted" style="margin:0 0 8px">${nFijos} ${nFijos===1?'persona':'personas'} con horario administrativo fijo no aparecen en la grilla.
       <label class="chk" style="display:inline-flex;margin-left:6px"><input type="checkbox" ${S.verFijos?'checked':''} onchange="CH.S.verFijos=this.checked;CH.dibujarProgramacion(${JSON.stringify(dias).replace(/"/g,'&quot;')})"> Mostrarlas para una excepción (p. ej. un día que trabajen distinto)</label></p>` : ''}
@@ -448,20 +454,21 @@ function dibujarProgramacion(dias){
         <option value="">Todas</option>${AREAS.map(a=>`<option ${a===S.area?'selected':''}>${a}</option>`).join('')}</select></div>
       <button class="btn" onclick="CH.cambiarSemana('${M.sumarDias(S.semana,-7)}')">← Semana anterior</button>
       <button class="btn" onclick="CH.cambiarSemana('${M.sumarDias(S.semana,7)}')">Semana siguiente →</button>
-      <label class="btn btn-primary">⬆ Importar Excel de producción<input type="file" accept=".xlsx,.xls" style="display:none" onchange="CH.abrirImportador(this)"></label>
+      ${edita ? `<label class="btn btn-primary">⬆ Importar Excel (producción o portería)<input type="file" accept=".xlsx,.xls" style="display:none" onchange="CH.abrirImportador(this)"></label>
       <button class="btn" onclick="CH.copiarSemanaAnterior()">Copiar semana anterior</button>
-      <button class="btn" onclick="CH.guardarProgramacion()">Guardar cambios</button>
+      <button class="btn" onclick="CH.guardarProgramacion()">Guardar cambios</button>` : ''}
     </div>
     ${emps.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Empleado</th><th>Área</th>
       ${dias.map(f=>`<th>${diaSem(f)} ${fechaCorta(f)}${M.esDominicalOFestivo(f)?' ★':''}</th>`).join('')}</tr></thead><tbody>
       ${emps.map(e=>`<tr><td>${esc(e.nombre)}<div class="muted">${esc(e.cargo)}</div></td><td class="muted">${esc(e.area)}</td>
         ${dias.map(f=>{ const o = progOrig[f]?.[e.cedula]; const tit = o ? [o.area, o.cargo, o.nota, o.hoja?'Excel: '+o.hoja:''].filter(Boolean).join(' · ') : '';
-          return `<td title="${esc(tit)}"><select data-f="${f}" data-c="${esc(e.cedula)}" onchange="CH.progEdit[this.dataset.f][this.dataset.c]=this.value">${opciones(progEdit[f]?.[e.cedula]||'', M.turnoFijo(e, f))}</select>${o?.nota?'<div class="muted">'+esc(o.nota)+'</div>':''}</td>`; }).join('')}
+          return `<td title="${esc(tit)}"><select data-f="${f}" data-c="${esc(e.cedula)}" ${edita?'':'disabled'} onchange="CH.progEdit[this.dataset.f][this.dataset.c]=this.value">${opciones(progEdit[f]?.[e.cedula]||'', M.turnoFijo(e, f))}</select>${o?.nota?'<div class="muted">'+esc(o.nota)+'</div>':''}</td>`; }).join('')}
       </tr>`).join('')}</tbody></table></div>
       <p class="muted" style="margin-top:6px">★ domingo o festivo</p>` : '<div class="loading">No hay empleados activos con control de horas en esta área.</div>'}`;
 }
 function cambiarSemana(f){ if(!f) return; S.semana = lunesDe(f); renderProgramacion(); }
 async function copiarSemanaAnterior(){
+  if(!puedeProgramar()){ toast('La programación la sube Producción o Talento Humano'); return; }
   const ant = M.sumarDias(S.semana,-7);
   const prog = (await get(query(ref(db, P_PROG), orderByKey(), startAt(ant), endAt(M.sumarDias(ant,6))))).val() || {};
   const dias = rangoFechas(S.semana, M.sumarDias(S.semana, 6));
@@ -469,6 +476,7 @@ async function copiarSemanaAnterior(){
   dibujarProgramacion(dias); toast('Semana anterior copiada — revisa y guarda');
 }
 async function guardarProgramacion(){
+  if(!puedeProgramar()){ toast('La programación la sube Producción o Talento Humano'); return; }
   // Solo las casillas que cambiaron; conserva área, cargo y nota de lo importado
   const upd = {}; let n = 0;
   for(const [f, porCed] of Object.entries(progEdit)){
@@ -497,6 +505,7 @@ function horarioLibre(v){
 // ─── Importar el Excel de programación de producción ──────
 let IMP = null;   // { archivo, hojas:[{nombre, incluir, bloques}], alias }
 async function abrirImportador(input){
+  if(!puedeProgramar()){ toast('La programación la sube Producción o Talento Humano'); return; }
   const f = input.files[0]; input.value = ''; if(!f) return;
   $('ch-content').innerHTML = '<div class="loading">Leyendo el archivo...</div>';
   try{
@@ -599,6 +608,7 @@ function impSel(hi, bi, ai, ced){
 }
 function cancelarImportacion(){ IMP = null; renderProgramacion(); }
 async function guardarImportacion(){
+  if(!puedeProgramar()){ toast('La programación la sube Producción o Talento Humano'); return; }
   const hojas = IMP.hojas.filter(h=>h.incluir);
   if(hojas.some(h=>h.bloques.some(b=>!b.fechas.length && b.asignaciones.some(a=>a.estado==='ok')))){ toast('Hay bloques sin fechas: escríbelas o desmarca la hoja', 4000); return; }
   const { escrituras, conflictos } = PX.armarProgramacion(hojas, { _por: S.usuario, _ts: Date.now() });
