@@ -1,5 +1,6 @@
 {
-  "name": "APu Portería",
+  "id": "/alenpro-porteria/?app=apu-porteria-alenpro",
+  "name": "APu Portería ALEN+PRO",
   "short_name": "Portería",
   "start_url": "/alenpro-porteria/",
   "display": "standalone",
