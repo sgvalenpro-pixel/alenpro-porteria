@@ -200,6 +200,85 @@ export function leerHoja(filas, empleados, alias = {}, anioDefecto) {
   return bloques.filter(b => b.asignaciones.length);
 }
 
+// ─── Programación de portería ─────────────────────────────
+// Formato: bloques "SEMANA nn" con columnas "LUNES 21 … DOMINGO 27" y filas por turno
+// ("06 A 14", "14 A 22", "22 A 06", "DESCANSO"); en cada celda el apellido del portero.
+// "12 HORAS" en la fila del medio: ese día los porteros de 06 y de 22 hacen 12 h (06–18 y 18–06).
+const esPorteria = t => /^PORTERIA/.test(norm(t));
+const DIAS_SEM = { DOMINGO: 0, LUNES: 1, MARTES: 2, MIERCOLES: 3, JUEVES: 4, VIERNES: 5, SABADO: 6 };
+const RE_FRANJA = /^(\d{1,2})\s*A\s*(\d{1,2})$/;
+const diaDe = v => { const m = norm(v).match(/^(DOMINGO|LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO)\s+(\d{1,2})$/); return m ? { dow: DIAS_SEM[m[1]], dia: +m[2] } : null; };
+const sumar = (f, n) => { const [y, m, d] = f.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+const dowDe = f => { const [y, m, d] = f.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); };
+
+/** ¿La hoja tiene el formato de programación de portería? */
+export function esHojaPorteria(filas) {
+  let semanas = 0, franjas = 0;
+  for (const f of filas || []) {
+    const a = norm(f?.[0]);
+    if (/^SEMANA/.test(a) && (f || []).slice(1).some(v => diaDe(v))) semanas++;
+    if (RE_FRANJA.test(a)) franjas++;
+  }
+  return semanas > 0 && franjas > 0;
+}
+/** Fecha con ese día del mes y día de la semana más cercana a la referencia (o la primera desde 'desde') */
+function fechaDe(dia, dow, ref, desde) {
+  if (desde) { for (let i = 0; i < 400; i++) { const f = sumar(desde, i); if (+f.slice(8) === dia && dowDe(f) === dow) return f; } return null; }
+  for (let i = 0; i < 400; i++) for (const s of [i, -i]) { const f = sumar(ref, s); if (+f.slice(8) === dia && dowDe(f) === dow) return f; }
+  return null;
+}
+/**
+ * Lee la programación de portería. Devuelve un bloque por día (mismo formato que leerHoja).
+ * ref = fecha de referencia (hoy) para ubicar mes y año, que la hoja no trae.
+ */
+export function leerHojaPorteria(filas, empleados, alias = {}, ref = new Date().toISOString().slice(0, 10)) {
+  const porteros = Object.fromEntries(Object.entries(empleados || {}).filter(([, e]) => /PORTER/.test(norm(`${e?.area || ''} ${e?.cargo || ''}`))));
+  const buscar = t => { const r = buscarEmpleado(t, porteros, alias); return r.estado === 'ok' ? r : buscarEmpleado(t, empleados, alias); };
+  const bloques = [];
+  let cols = null, ultima = null, semana = '';
+  for (let r = 0; r < filas.length; r++) {
+    const f = filas[r] || [];
+    const a = norm(f[0]);
+    if (/^SEMANA/.test(a) && f.slice(1).some(v => diaDe(v))) {      // encabezado de semana
+      semana = String(f[0]).trim(); cols = {};
+      let fecha = null;
+      for (let c = 1; c < f.length; c++) {
+        const d = diaDe(f[c]); if (!d) continue;
+        fecha = fecha ? sumar(fecha, 1) : fechaDe(d.dia, d.dow, ref, ultima ? sumar(ultima, 1) : null);
+        if (!fecha) break;
+        if (+fecha.slice(8) !== d.dia) fecha = fechaDe(d.dia, d.dow, ref, fecha);   // columnas no consecutivas
+        cols[c] = { fecha, texto: `${semana} · ${String(f[c]).trim()}` };
+        ultima = fecha;
+      }
+      for (const c of Object.keys(cols)) bloques.push({ titulo: 'PORTERÍA', textoFecha: cols[c].texto, fechas: [cols[c].fecha], asignaciones: [], producto: '', observaciones: [], _col: +c });
+      continue;
+    }
+    if (!cols) continue;
+    const m = a.match(RE_FRANJA);
+    const turno = m ? codigoTurno(p2(+m[1]) + ':00', p2(+m[2]) + ':00') : (a === 'DESCANSO' ? 'DESC' : null);
+    if (!turno) continue;
+    for (const cs of Object.keys(cols)) {
+      const c = +cs, v = textoLimpio(f[c]);
+      if (!v || /^X+$/i.test(v)) continue;
+      const b = bloques.find(x => x._col === c && x.fechas[0] === cols[c].fecha);
+      if (/^\d+\s*HORAS?$/i.test(v)) { b.doce = true; continue; }
+      const asig = { fila: r + 1, cargo: m ? `PORTERÍA ${p2(+m[1])} A ${p2(+m[2])}` : 'DESCANSO', texto: v, clave: claveNombre(v), turno, nombre: v };
+      Object.assign(asig, buscar(v));
+      b.asignaciones.push(asig);
+    }
+  }
+  // 12 horas: el de 06 a 14 queda 06–18 y el de 22 a 06 queda 18–06 (TH marca la novedad en la revisión)
+  for (const b of bloques) {
+    if (!b.doce) continue;
+    for (const x of b.asignaciones) {
+      if (x.turno === '6-2') x.nota = '12 HORAS (06:00–18:00)';
+      if (x.turno === '10-6') x.nota = '12 HORAS (18:00–06:00)';
+    }
+    b.observaciones.push('Turnos de 12 horas');
+  }
+  return bloques.filter(b => b.asignaciones.length).map(({ _col, doce, ...b }) => b);
+}
+
 function textoLimpio(v) { return String(v ?? '').replace(/\s+/g, ' ').trim(); }
 const horarioTxt = t => partesTurno(t).map(x => { const d = definicionTurno(x); return d ? `${d.ini}–${d.fin}` : x; }).join(' y ');
 const slug = s => norm(s).replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'bloque';
@@ -211,8 +290,10 @@ const slug = s => norm(s).replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLo
 export function armarProcesos(hojas) {
   const out = {};
   for (const h of hojas) h.bloques.forEach((b, i) => {
+    if (esPorteria(b.titulo)) return;      // los turnos de portería no son un proceso de producción
     const turnos = [];
     for (const a of b.asignaciones) {
+      if (a.turno === 'DESC') continue;
       const horario = horarioTxt(a.turno);
       let t = turnos.find(x => x.horario === horario);
       if (!t) turnos.push(t = { horario, personas: [] });
@@ -239,7 +320,7 @@ export function procesosDesdeProgramacion(prog, empleados = {}, previos = {}) {
   for (const [f, dia] of Object.entries(prog || {})) {
     const porArea = {};
     for (const [ced, p] of Object.entries(dia || {})) {
-      if (!p || !p.turno || p.turno === 'DESC') continue;
+      if (!p || !p.turno || p.turno === 'DESC' || esPorteria(p.area)) continue;
       const area = p.area || empleados[ced]?.area || 'SIN ÁREA';
       const b = (porArea[area] ||= { area, turnos: [] });
       for (const parte of String(p.turno).split('+')) {

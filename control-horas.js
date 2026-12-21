@@ -506,11 +506,12 @@ async function abrirImportador(input){
     const anio = Number(hoy().slice(0,4)), desdeHoy = hoy();
     const hojas = wb.SheetNames.map(nombre=>{
       const filas = XLSX.utils.sheet_to_json(wb.Sheets[nombre], {header:1, defval:'', raw:false});
-      const bloques = PX.leerHoja(filas, S.empleados, alias, anio);
+      // Dos formatos: el de producción (bloques con "FECHA=") y el de portería (semanas con turnos por fila)
+      const bloques = PX.esHojaPorteria(filas) ? PX.leerHojaPorteria(filas, S.empleados, alias, hoy()) : PX.leerHoja(filas, S.empleados, alias, anio);
       const fechas = bloques.flatMap(b=>b.fechas);
       return { nombre, bloques, incluir: fechas.some(x=>x >= desdeHoy) };
     }).filter(h=>h.bloques.length);
-    if(!hojas.length){ toast('No encontré bloques con "FECHA=" en el archivo', 4000); renderProgramacion(); return; }
+    if(!hojas.length){ toast('No reconocí el archivo: debe ser la programación de producción (bloques con "FECHA=") o la de portería (semanas con turnos 06 A 14, 14 A 22, 22 A 06)', 6000); renderProgramacion(); return; }
     IMP = { archivo: f.name, hojas, alias };
     renderImportador();
   }catch(e){ console.error(e); toast('✗ No se pudo leer el archivo', 3500); renderProgramacion(); }
