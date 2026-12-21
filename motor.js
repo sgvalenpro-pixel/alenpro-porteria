@@ -332,7 +332,11 @@ export function liquidarPeriodo({ marcaciones, empleados, programacion, desde, h
     const r = calcularDia(m, emp.autorizacion || null, cfg, festivos);
     const prog0 = programacion?.[m.fecha]?.[m.cedula]?.turno || turnoFijo(emp, m.fecha, festivos);
     const prog = prog0 && prog0 !== 'DESC' ? partesTurno(prog0).map(t => equivalenteAutorizado(t, emp.autorizacion)).join('+') : prog0;
-    if (!prog) r.alertas.push('NO_PROGRAMADO');
+    // Las horas se calculan siempre con el turno real (m.turno). Si portería registró la novedad
+    // de turno (motivo y quién autorizó), el cambio queda justificado y no es una alerta.
+    const distinto = !prog || prog === 'DESC' || !partesTurno(prog).includes(m.turno);
+    if (distinto && m.novedadTurno) r.cambioTurno = m.novedadTurno;
+    else if (!prog) r.alertas.push('NO_PROGRAMADO');
     else if (prog !== 'DESC' && !partesTurno(prog).includes(m.turno)) r.alertas.push('OTRO_TURNO');
     else if (prog === 'DESC') r.alertas.push('NO_PROGRAMADO');
     vistos.add(m.fecha + '|' + m.cedula);

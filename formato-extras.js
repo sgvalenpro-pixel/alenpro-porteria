@@ -50,6 +50,7 @@ export function filasFormato(liq, empleados = {}) {
     const aprobo = [ef.aprobadoAntesPor, ef.aprobadoDespuesPor].filter(Boolean);
     const obs = [];
     if (ef.novedad) obs.push(ef.novedad === '12H-N' ? 'Turno de 12 h noche' : 'Turno de 12 h día');
+    if (f.r.cambioTurno) obs.push(`Cambio de turno: ${f.r.cambioTurno.motivo}, autorizó ${f.r.cambioTurno.autorizo}`);
     if (e.autorizacion && !aprobo.length && pend <= 0) obs.push('Entrada anticipada autorizada');
     if (aprobo.length) obs.push('Aprobó: ' + [...new Set(aprobo)].join(', '));
     if (pend > 0) obs.push(`Pendiente de aprobar: ${num(pend)} h`);

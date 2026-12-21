@@ -1087,11 +1087,13 @@ function renderListaPersonal(){
           <div style="font-weight:700;font-size:15px">${esc(r.nombre)||'—'}</div>
           <div style="font-size:12px;color:var(--gris3);margin-top:2px">${r.cedula?'CC '+esc(r.cedula)+' · ':''}Turno ${esc(turnoTxt(r.turno))}</div>
           <div style="font-size:12px;color:var(--gris3);margin-top:2px">Entró: ${esc(r.fecha)} · ${esc(r.horaEntrada)||'—'} · Registró: ${esc(r.portero1)||'—'}</div>
+          ${r.novedadTurno?`<div style="font-size:12px;margin-top:4px">📝 ${esc(r.novedadTurno.motivo)} · autorizó ${esc(r.novedadTurno.autorizo)}${r.novedadTurno.obs?' · '+esc(r.novedadTurno.obs):''}</div>`:''}
         </div>
-        <span class="badge ${r.cotejo==='OK'?'badge-ok':r.cotejo?'badge-warn':'badge-warn'}" style="flex-shrink:0">${r.cotejo==='OK'?'EN TURNO':r.cotejo==='OTRO_TURNO'?'OTRO TURNO':r.cotejo?'NO PROGRAMADO':'EN CURSO'}</span>
+        <span class="badge ${r.cotejo==='OK'||r.novedadTurno?'badge-ok':'badge-warn'}" style="flex-shrink:0">${r.cotejo==='OK'?'EN TURNO':r.novedadTurno?'CAMBIO DE TURNO':r.cotejo==='OTRO_TURNO'?'OTRO TURNO':r.cotejo?'NO PROGRAMADO':'EN CURSO'}</span>
       </div>
       <div class="btn-row" style="margin-top:10px">
         <button class="btn" style="flex:0 0 auto" onclick="formBorrarPersonal('${r.key}')">🗑️</button>
+        ${r.cotejo && r.cotejo!=='OK' && !r.novedadTurno ? `<button class="btn" style="flex:0 0 auto" onclick="formNovedadPersonal('${r.key}')">📝 Novedad</button>` : ''}
         <button class="btn btn-primary" onclick="renderFormSalidaPersonal('${r.key}')">🔒 Registrar salida</button>
       </div>
     </div>`).join('') : '<div class="loading">No hay personal en planta</div>';
@@ -1235,6 +1237,14 @@ function seleccionarEmpleadoPersonal(cedula){
       <div class="field"><label>Hasta</label><input type="time" id="pe-fin" onchange="actualizarCotejoPersonal()"></div>
     </div>
     <div id="pe-cotejo" style="margin-bottom:10px"></div>
+    <div id="pe-nov" style="display:none;border:2px solid var(--amarillo);border-radius:8px;padding:10px 12px;margin-bottom:12px">
+      <div style="font-weight:700;margin-bottom:6px">Novedad de turno</div>
+      <div style="font-size:12px;color:var(--gris3);margin-bottom:8px">Ingresa en un turno distinto al programado: anota por qué y quién lo autorizó. Sus horas se cuentan en el turno real.</div>
+      <div class="field"><label>Motivo</label><select id="pe-nov-m">
+        <option value="">— Seleccionar —</option>${MOTIVOS_CAMBIO_TURNO.map(x=>`<option>${x}</option>`).join('')}</select></div>
+      <div class="field"><label>Quién autorizó</label><input id="pe-nov-a" placeholder="Nombre del jefe o supervisor"></div>
+      <div class="field" style="margin-bottom:0"><label>Observación</label><input id="pe-nov-o" placeholder="Ej.: reemplaza a Pérez, incapacitado"></div>
+    </div>
     <div class="field"><label>Hora de entrada</label>
       <div style="font-size:22px;font-weight:700" id="pe-hora">${nowTime()}</div>
       <div style="font-size:11px;color:var(--gris3)">Se guarda la hora del servidor al presionar Registrar</div></div>
@@ -1256,7 +1266,17 @@ function actualizarCotejoPersonal(){
   const el = document.getElementById('pe-cotejo'); if(!el) return;
   if(!e || !t){ el.innerHTML=''; return; }
   const c = cotejo(String(e.cedula), t);
-  el.innerHTML = `<span class="badge ${c.clase}">${esc(c.texto)}</span>${c.estado!=='OK'?'<div style="font-size:12px;color:var(--gris3);margin-top:4px">Se registra igual; Talento Humano lo revisa.</div>':''}`;
+  el.innerHTML = `<span class="badge ${c.clase}">${esc(c.texto)}</span>`;
+  const nov = document.getElementById('pe-nov'); if(nov) nov.style.display = c.estado!=='OK' ? 'block' : 'none';
+}
+// Novedad de turno: la persona trabaja un turno distinto al programado (o no estaba programada)
+const MOTIVOS_CAMBIO_TURNO = ['Cambio de turno autorizado','Reemplaza a un compañero','Requerimiento de producción','Turno adicional','Turno de 12 horas','Otro'];
+function leerNovedadTurno(prefijo){
+  const motivo = inp(prefijo+'-m'), autorizo = inp(prefijo+'-a'), obs = inp(prefijo+'-o');
+  if(!motivo){ toast('Indica el motivo de la novedad de turno'); return null; }
+  if(!autorizo){ toast('Indica quién autorizó el cambio de turno'); return null; }
+  if(motivo==='Otro' && !obs){ toast('Describe la novedad en la observación'); return null; }
+  return { motivo, autorizo, obs, por: porteroActivo, ts: Date.now() };
 }
 
 async function guardarEntradaPersonal(){
@@ -1270,16 +1290,53 @@ async function guardarEntradaPersonal(){
     if(abierto){ toast('Este empleado ya tiene una entrada abierta'); renderPersonal(); return; }
   }catch(err){ console.error(err); }
   const c = cotejo(String(e.cedula), turno);
+  let novedadTurno = null;
+  if(c.estado!=='OK'){ novedadTurno = leerNovedadTurno('pe-nov'); if(!novedadTurno) return; novedadTurno.programado = c.programado || ''; }
   const datos = {
     fecha: fechaTurno(turno), estado:'abierto',
     cedula: String(e.cedula), nombre: e.nombre, cargo: e.cargo||'',
     turno, programado: c.programado, cotejo: c.estado,
     horaEntrada: nowTime(), entradaTS: serverTimestamp(), entradaLocalTS: Date.now(),
-    horaSalida:'', portero1: porteroActivo, portero2:''
+    horaSalida:'', portero1: porteroActivo, portero2:'',
+    ...(novedadTurno ? { novedadTurno } : {})
   };
   toast('Guardando entrada...');
   const ok = await enviarRegistro('Personal A+P', datos);
   if(ok){ toast('✓ Entrada registrada'); setTimeout(()=>renderPersonal(), 600); }
+}
+
+// Agregar la novedad de turno a alguien que ya está en planta (si se olvidó al registrar la entrada)
+function formNovedadPersonal(key){
+  const r = personalCtx.abiertos.find(x=>x.key===key);
+  if(!r){ toast('Registro no encontrado'); renderListaPersonal(); return; }
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <div class="card-title">📝 Novedad de turno</div>
+      <div style="background:var(--gris);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.7">
+        <div><strong>${esc(r.nombre)}</strong>${r.cedula?' · CC '+esc(r.cedula):''}</div>
+        <div>Ingresó en ${esc(turnoTxt(r.turno))}${r.programado?' · programado en '+esc(turnoTxt(r.programado)):' · no estaba programado'}</div>
+      </div>
+      <div class="field"><label>Turno que realmente trabaja</label>
+        <select id="pn-t">${[...new Set([r.turno, ...TURNOS_PERSONAL.map(t=>t[0])])].map(t=>`<option value="${esc(t)}" ${t===r.turno?'selected':''}>${esc(turnoTxt(t))}</option>`).join('')}</select></div>
+      <div class="field"><label>Motivo</label><select id="pn-m"><option value="">— Seleccionar —</option>${MOTIVOS_CAMBIO_TURNO.map(x=>`<option>${x}</option>`).join('')}</select></div>
+      <div class="field"><label>Quién autorizó</label><input id="pn-a" placeholder="Nombre del jefe o supervisor"></div>
+      <div class="field"><label>Observación</label><input id="pn-o"></div>
+      <div class="btn-row">
+        <button class="btn" onclick="renderListaPersonal()">✖ Cancelar</button>
+        <button class="btn btn-primary" onclick="guardarNovedadPersonal('${key}')">✓ Guardar novedad</button>
+      </div>
+    </div>`;
+}
+async function guardarNovedadPersonal(key){
+  const r = personalCtx.abiertos.find(x=>x.key===key); if(!r) return;
+  const nov = leerNovedadTurno('pn'); if(!nov) return;
+  const turno = inp('pn-t') || r.turno;
+  nov.programado = r.programado || '';
+  const c = cotejo(String(r.cedula), turno);
+  try{
+    await update(ref(db, PERSONAL_PATH + '/' + key), { turno, cotejo: c.estado, novedadTurno: nov, ...(turno!==r.turno ? { turnoAlEntrar: r.turno } : {}) });
+    toast('✓ Novedad registrada'); setTimeout(()=>renderPersonal(), 400);
+  }catch(e){ console.error(e); toast('✗ No se pudo guardar la novedad', 3500); }
 }
 
 function renderFormSalidaPersonal(key){
@@ -1687,7 +1744,7 @@ Object.assign(window, {
   renderFormCierreAS, guardarCierreAS,
   renderPersonal, renderListaPersonal, renderFormEntradaPersonal, filtrarEmpleadosPersonal, seleccionarEmpleadoPersonal,
   actualizarCotejoPersonal, guardarEntradaPersonal, renderFormSalidaPersonal, guardarSalidaPersonal,
-  formBorrarPersonal, borrarRegistroPersonal,
+  formBorrarPersonal, borrarRegistroPersonal, formNovedadPersonal, guardarNovedadPersonal,
   guardarMinuta, guardarAgua, guardarDocumento,
   cargarHistorial, descargarExcel,
   renderTablaHistorial, editarFilaHistorial, guardarFilaHistorial, eliminarFilaHistorial

@@ -716,7 +716,7 @@ function filaRevision(f){
     <td>${diaSem(m.fecha)} ${fechaCorta(m.fecha)}${M.esDominicalOFestivo(m.fecha)?' ★':''}</td>
     <td>${esc(f.emp.nombre||m.nombre)}<div class="muted">${esc(m.cedula)}</div></td>
     <td>${esc(f.prog||'—')}</td>
-    <td>${esc(m.turno)}${m.novedad?`<div><span class="badge b-warn">${esc(m.novedad)}</span></div>`:''}</td>
+    <td>${esc(m.turno)}${m.novedad?`<div><span class="badge b-warn">${esc(m.novedad)}</span></div>`:''}${r.cambioTurno?`<div><span class="badge b-ok" title="${esc(r.cambioTurno.obs||'')}">Cambio de turno</span></div><div class="muted" style="font-size:11px;max-width:180px">${esc(r.cambioTurno.motivo)} · autorizó ${esc(r.cambioTurno.autorizo)}${r.cambioTurno.obs?' · '+esc(r.cambioTurno.obs):''}</div>`:''}</td>
     <td>${hhmm(ef.entradaTS)}${corr}</td>
     <td>${hhmm(ef.salidaTS)}${ef.salidaTS && M.partesLocales(ef.salidaTS).fecha!==m.fecha?' <span class="muted">+1</span>':''}</td>
     <td class="n">${trab!=null?durTxt(trab):'<span class="badge b-warn">en planta</span>'}</td>
@@ -843,7 +843,7 @@ function descargarRevision(){
       return [m.fecha, m.cedula, f.emp.nombre||m.nombre||'', f.emp.cargo||m.cargo||'', f.prog||'', f.tipo==='ausencia'?'':m.turno, m.novedad||'',
         f.tipo==='ausencia'?'':hhmm(ef.entradaTS), f.tipo==='ausencia'?'':hhmm(ef.salidaTS), trab!=null?Math.round(trab/60*100)/100:'',
         ...M.CONCEPTOS.map(c=>f.horas[c.cod]||0), (r.pendienteAntesMin||0)+(r.pendienteDespuesMin||0),
-        r.alertas.map(a=>M.TEXTO_ALERTA[a]||a).join(', '), m.correccion?.motivo||'', m._revisadoPor||''];
+        [...r.alertas.map(a=>M.TEXTO_ALERTA[a]||a), ...(r.cambioTurno?[`Cambio de turno: ${r.cambioTurno.motivo} (autorizó ${r.cambioTurno.autorizo})`]:[])].join(', '), m.correccion?.motivo||'', m._revisadoPor||''];
     })
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa); estiloEncabezado(ws, [2], aoa[2].length);
